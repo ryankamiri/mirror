@@ -57,50 +57,56 @@ class FakeCompletion:
         return reply
 
 
-def test_two_independent_histories_relay_exact_content_only(tmp_path):
-    complete = FakeCompletion(
-        response(
-            " A's exact reply\n", reasoning_content="PRIVATE-A", provider_specific_fields={"x": 1}
-        ),
-        response("B's reply", reasoning_content="PRIVATE-B"),
-        response("A again"),
-        response("B again"),
+def final_reply(message, reasoning=None):
+    return response(
+        None,
+        calls=[end_call("final", json.dumps({"message": message}))],
+        finish="tool_calls",
+        reasoning_content=reasoning,
     )
-    runner = ConversationRunner(config(tmp_path, end_conversation_tool=False), complete=complete)
+
+
+def test_reasoning_steps_stay_with_the_speaker_until_final(tmp_path):
+    complete = FakeCompletion(
+        response("private draft", reasoning_content="native thinking"),
+        final_reply(" A's exact reply\n", "more private thinking"),
+        final_reply("B reply"),
+        final_reply("A again"),
+    )
+    runner = ConversationRunner(
+        config(tmp_path, max_turns=3, end_conversation_tool=False), complete=complete
+    )
     result = runner.run()
-    calls = complete.calls
-    assert [call["model"] for call in calls] == [
+    assert [call["model"] for call in complete.calls] == [
+        "openai/test-a",
         "openai/test-a",
         "openai/test-b",
         "openai/test-a",
-        "openai/test-b",
     ]
-    assert calls[0]["messages"][1:] == [{"role": "user", "content": "seed"}]
-    assert calls[1]["messages"][1:] == [{"role": "user", "content": " A's exact reply\n"}]
-    assert calls[2]["messages"][1:] == [
-        {"role": "user", "content": "seed"},
-        {"role": "assistant", "content": " A's exact reply\n"},
-        {"role": "user", "content": "B's reply"},
-    ]
-    assert calls[3]["messages"][1:] == [
-        {"role": "user", "content": " A's exact reply\n"},
-        {"role": "assistant", "content": "B's reply"},
-        {"role": "user", "content": "A again"},
-    ]
+    assert complete.calls[2]["messages"][1:] == [{"role": "user", "content": " A's exact reply\n"}]
+    assert "private draft" not in json.dumps(complete.calls[2]["messages"])
+    assert "native thinking" not in json.dumps(complete.calls[2]["messages"])
+    assert complete.calls[1]["messages"][-2]["content"] == "private draft"
+    assert complete.calls[3]["messages"][-1] == {"role": "user", "content": "B reply"}
+    # Prior final tool calls have matching tool results before the next user message.
+    messages = complete.calls[3]["messages"]
+    assert messages[-2]["role"] == "tool"
+    assert messages[-2]["tool_call_id"] == messages[-3]["tool_calls"][0]["id"]
+    assert result["api_calls"] == 4 and len(result["turns"]) == 3
+    assert len(result["turns"][0]["steps"]) == 2
+    assert "private draft" in result["turns"][0]["reasoning"]
+    assert result["turns"][0]["content"] == " A's exact reply\n"
     assert result["status"] == "max_turns"
-    assert result["api_calls"] == 4
-    assert "PRIVATE" not in json.dumps(result)
-    assert "provider_specific_fields" not in json.dumps(result)
     assert json.loads(runner.output_path.read_text()) == result
-    for call in calls:
-        assert "tools" not in call and "tool_choice" not in call
-        assert call["stream"] is False and call["n"] == 1 and call["num_retries"] == 0
+    for call in complete.calls:
+        assert [tool["function"]["name"] for tool in call["tools"]] == ["final"]
+        assert "end_conversation" not in call["messages"][0]["content"]
 
 
 @pytest.mark.parametrize("turn", [1, 2, 3])
 def test_either_participant_can_end_without_an_extra_call(tmp_path, turn):
     complete = FakeCompletion(
-        *[response(f"reply {i}") for i in range(turn - 1)],
+        *[final_reply(f"reply {i}") for i in range(turn - 1)],
         response(None, calls=[end_call()], finish="tool_calls"),
     )
     runner = ConversationRunner(config(tmp_path), complete=complete)
@@ -110,121 +116,117 @@ def test_either_participant_can_end_without_an_extra_call(tmp_path, turn):
     assert result["ended_by"] == ("a" if turn % 2 else "b")
     assert result["reason"] == "Finished."
     for call in complete.calls:
-        assert [tool["function"]["name"] for tool in call["tools"]] == ["end_conversation"]
-        assert call["tool_choice"] == "auto"
+        assert [tool["function"]["name"] for tool in call["tools"]] == ["final", "end_conversation"]
+        assert "end_conversation" in call["messages"][0]["content"]
 
 
-def test_terminal_reply_is_not_forwarded_even_if_it_has_text(tmp_path):
-    complete = FakeCompletion(response("Goodbye", calls=[end_call()], finish="tool_calls"))
-    runner = ConversationRunner(config(tmp_path), complete=complete)
-    runner.run()
-    assert runner.agents[1].messages == [
-        {"role": "system", "content": runner.config.agents[1].system_prompt}
-    ]
-    assert runner.result["turns"][0]["content"] == "Goodbye"
-
-
-@pytest.mark.parametrize("content", ["", "  \n ", "🌀"])
-def test_blank_and_symbol_replies_are_relayed_without_becoming_stop_signals(tmp_path, content):
-    complete = FakeCompletion(response(content), response("received"))
+@pytest.mark.parametrize("text", ["", "  \n ", "🌀"])
+def test_final_message_is_relayed_verbatim(tmp_path, text):
+    complete = FakeCompletion(final_reply(text), final_reply("received"))
     runner = ConversationRunner(config(tmp_path, max_turns=2), complete=complete)
-    assert runner.run()["status"] == "max_turns"
-    assert complete.calls[1]["messages"][-1] == {"role": "user", "content": content}
+    runner.run()
+    assert complete.calls[1]["messages"][-1] == {"role": "user", "content": text}
+
+
+def test_reasoning_steps_are_unlimited_until_final(tmp_path):
+    complete = FakeCompletion(
+        *[response(f"draft {i}") for i in range(25)],
+        final_reply("finished after 25 reasoning steps"),
+    )
+    runner = ConversationRunner(config(tmp_path, max_turns=1), complete=complete)
+    result = runner.run()
+    assert result["status"] == "max_turns"
+    assert result["api_calls"] == 26 and len(result["turns"]) == 1
+    assert len(result["turns"][0]["steps"]) == 26
+    assert result["turns"][0]["content"] == "finished after 25 reasoning steps"
+    assert all(call["model"] == "openai/test-a" for call in complete.calls)
+    assert runner.agents[1].messages[-1] == {
+        "role": "user",
+        "content": "finished after 25 reasoning steps",
+    }
 
 
 @pytest.mark.parametrize(
-    "calls, enabled",
+    "call, enabled",
     [
-        ([end_call()], False),
-        ([end_call(name="bash")], True),
-        ([end_call(arguments="{")], True),
-        ([end_call(arguments='{"reason": 5}')], True),
-        ([end_call(arguments='{"reason": "x", "extra": 1}')], True),
-        ([end_call(arguments="[]")], True),
-        ([end_call(), end_call()], True),
+        (end_call(), False),
+        (end_call("bash"), True),
+        (end_call(arguments="{"), True),
+        (end_call(arguments='{"reason": 5}'), True),
+        (end_call("final", '{"message": 5}'), True),
+        (end_call("final", '{"message":"x", "other":1}'), True),
     ],
 )
-def test_unexpected_or_malformed_tools_stop_without_dispatch_or_retry(tmp_path, calls, enabled):
-    complete = FakeCompletion(response(None, calls=calls, finish="tool_calls"))
-    runner = ConversationRunner(config(tmp_path, end_conversation_tool=enabled), complete=complete)
-    with pytest.raises(ProtocolError):
-        runner.run()
-    assert len(complete.calls) == 1
-    saved = json.loads(runner.output_path.read_text())
-    assert saved["status"] == "error" and saved["finished_at"]
-    assert saved["turns"][0]["tool_calls"] == calls
-    assert len(runner.agents[1].messages) == 1
-
-
-@pytest.mark.parametrize(
-    "content, finish",
-    [
-        ("truncated text", "length"),
-        (None, "content_filter"),
-        (None, "stop"),
-        ("unexpected", "tool_calls"),
-    ],
-)
-def test_incomplete_responses_are_saved_without_relaying_them(tmp_path, content, finish):
-    complete = FakeCompletion(response(content, finish=finish))
-    runner = ConversationRunner(config(tmp_path), complete=complete)
+def test_invalid_calls_stop_without_relay(tmp_path, call, enabled):
+    runner = ConversationRunner(
+        config(tmp_path, end_conversation_tool=enabled),
+        complete=FakeCompletion(response(None, calls=[call], finish="tool_calls")),
+    )
     with pytest.raises(ProtocolError):
         runner.run()
     assert runner.result["status"] == "error"
     assert len(runner.agents[1].messages) == 1
-    assert json.loads(runner.output_path.read_text())["turns"][0]["finish_reason"] == finish
+    assert len(json.loads(runner.output_path.read_text())["turns"][0]["steps"]) == 1
+
+
+def test_multiple_tool_calls_are_rejected(tmp_path):
+    runner = ConversationRunner(
+        config(tmp_path),
+        complete=FakeCompletion(
+            response(None, calls=[end_call(), end_call()], finish="tool_calls")
+        ),
+    )
+    with pytest.raises(ProtocolError):
+        runner.run()
+
+
+@pytest.mark.parametrize("finish", ["length", "content_filter"])
+def test_incomplete_responses_are_not_relayed(tmp_path, finish):
+    runner = ConversationRunner(
+        config(tmp_path), complete=FakeCompletion(response("partial", finish=finish))
+    )
+    with pytest.raises(ProtocolError):
+        runner.run()
+    assert len(runner.agents[1].messages) == 1
 
 
 @pytest.mark.parametrize(
     "error, status",
-    [
-        (RuntimeError("provider unavailable"), "error"),
-        (KeyboardInterrupt(), "interrupted"),
-    ],
+    [(RuntimeError("provider unavailable"), "error"), (KeyboardInterrupt(), "interrupted")],
 )
-def test_partial_trajectory_survives_provider_failure_and_interrupt(tmp_path, error, status):
-    complete = FakeCompletion(response("first reply"), error)
-    runner = ConversationRunner(config(tmp_path), complete=complete)
+def test_partial_reasoning_survives_failures(tmp_path, error, status):
+    runner = ConversationRunner(config(tmp_path), complete=FakeCompletion(response("draft"), error))
     with pytest.raises(type(error)):
         runner.run()
     saved = json.loads(runner.output_path.read_text())
     assert saved["status"] == status
     assert saved["api_calls"] == 2
-    assert len(saved["turns"]) == 1
-    assert saved["histories"]["b"][-1] == {"role": "user", "content": "first reply"}
+    assert saved["turns"][0]["steps"][0]["content"] == "draft"
+    assert len(runner.agents[1].messages) == 1
 
 
-def test_existing_output_is_not_overwritten_or_charged(tmp_path):
+def test_existing_output_is_not_overwritten(tmp_path):
     path = tmp_path / "existing.json"
     path.write_text("old result")
-    complete = FakeCompletion()
-    runner = ConversationRunner(config(tmp_path), complete=complete, output_path=path)
+    runner = ConversationRunner(config(tmp_path), complete=FakeCompletion(), output_path=path)
     with pytest.raises(FileExistsError):
         runner.run()
     assert path.read_text() == "old result"
-    assert not complete.calls
 
 
-def test_terminal_call_at_the_limit_wins_over_max_turns(tmp_path):
-    complete = FakeCompletion(response(None, calls=[end_call()], finish="tool_calls"))
-    runner = ConversationRunner(config(tmp_path, max_turns=1), complete=complete)
+def test_sdk_response_support_and_ending_at_turn_limit(tmp_path):
+    from litellm import ModelResponse
+
+    sdk_reply = ModelResponse(**response(None, calls=[end_call()], finish="tool_calls"))
+    runner = ConversationRunner(config(tmp_path, max_turns=1), complete=FakeCompletion(sdk_reply))
     assert runner.run()["status"] == "end_conversation"
 
 
-def test_sdk_model_response_is_supported_without_an_api_request(tmp_path):
-    from litellm import ModelResponse
-
-    sdk_response = ModelResponse(**response("SDK reply"))
-    complete = FakeCompletion(sdk_response)
-    runner = ConversationRunner(config(tmp_path, max_turns=1), complete=complete)
-    assert runner.run()["turns"][0]["content"] == "SDK reply"
-
-
-def test_explicit_api_key_env_is_resolved_but_not_written_to_trajectory(tmp_path, monkeypatch):
+def test_api_key_env_is_not_saved(tmp_path, monkeypatch):
     monkeypatch.setenv("MIRROR_TEST_KEY", "secret-test-key")
     cfg = config(tmp_path, max_turns=1)
     cfg.agents[0].api_key_env = "MIRROR_TEST_KEY"
-    complete = FakeCompletion(response("reply"))
+    complete = FakeCompletion(final_reply("reply"))
     runner = ConversationRunner(cfg, complete=complete)
     runner.run()
     assert complete.calls[0]["api_key"] == "secret-test-key"

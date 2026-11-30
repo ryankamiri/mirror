@@ -21,9 +21,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "-o", "--output", type=Path, help="New JSON trajectory file; must not exist"
     )
-    parser.add_argument(
-        "--max-turns", type=int, help="Total model calls, including a terminal call"
-    )
+    parser.add_argument("--max-turns", type=int, help="Participant turns, including an ending turn")
     parser.add_argument(
         "--end-conversation-tool", action=argparse.BooleanOptionalAction, default=None
     )

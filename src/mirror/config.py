@@ -32,7 +32,7 @@ class AgentConfig(BaseModel):
 
     name: str = Field(min_length=1)
     model: str = Field(min_length=1)
-    system_prompt: str = "You are a helpful assistant. Respond with only your final reply."
+    system_prompt: str = "You are a helpful assistant."
     api_key_env: str | None = None
     model_kwargs: dict[str, Any] = Field(default_factory=dict)
 

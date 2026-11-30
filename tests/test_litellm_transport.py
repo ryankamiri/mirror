@@ -21,20 +21,23 @@ def test_real_completion_transport_relay_and_terminal_tool(tmp_path, monkeypatch
             final = len(requests) == 2 and end_tool
             message = {
                 "role": "assistant",
-                "content": None if final else "reply from local server",
+                "content": None,
                 "reasoning_content": "must never reach the other model",
-            }
-            if final:
-                message["tool_calls"] = [
+                "tool_calls": [
                     {
-                        "id": "call_end",
+                        "id": f"call_{len(requests)}",
                         "type": "function",
                         "function": {
-                            "name": "end_conversation",
-                            "arguments": '{"reason": "done"}',
+                            "name": "end_conversation" if final else "final",
+                            "arguments": json.dumps(
+                                {"reason": "done"}
+                                if final
+                                else {"message": "reply from local server"}
+                            ),
                         },
                     }
-                ]
+                ],
+            }
             payload = json.dumps(
                 {
                     "id": f"chatcmpl-local-{len(requests)}",
@@ -45,7 +48,7 @@ def test_real_completion_transport_relay_and_terminal_tool(tmp_path, monkeypatch
                         {
                             "index": 0,
                             "message": message,
-                            "finish_reason": "tool_calls" if final else "stop",
+                            "finish_reason": "tool_calls",
                         }
                     ],
                     "usage": {"prompt_tokens": 4, "completion_tokens": 3, "total_tokens": 7},
@@ -92,6 +95,9 @@ def test_real_completion_transport_relay_and_terminal_tool(tmp_path, monkeypatch
     assert result["status"] == ("end_conversation" if end_tool else "max_turns")
     for _, body in requests:
         if end_tool:
-            assert [tool["function"]["name"] for tool in body["tools"]] == ["end_conversation"]
+            assert [tool["function"]["name"] for tool in body["tools"]] == [
+                "final",
+                "end_conversation",
+            ]
         else:
-            assert "tools" not in body and "tool_choice" not in body
+            assert [tool["function"]["name"] for tool in body["tools"]] == ["final"]

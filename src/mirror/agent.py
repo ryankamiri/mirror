@@ -2,12 +2,27 @@
 
 import copy
 import os
+import time
 from collections.abc import Callable
 from typing import Any
 
 import litellm
 
 from mirror.config import AgentConfig
+
+FINAL_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "final",
+        "description": "Finish your turn and send this message to the other participant.",
+        "parameters": {
+            "type": "object",
+            "properties": {"message": {"type": "string"}},
+            "required": ["message"],
+            "additionalProperties": False,
+        },
+    },
+}
 
 END_CONVERSATION_TOOL = {
     "type": "function",
@@ -25,10 +40,29 @@ END_CONVERSATION_TOOL = {
 
 
 class DialogueAgent:
-    def __init__(self, config: AgentConfig, complete: Callable[..., Any] = litellm.completion):
+    def __init__(
+        self,
+        config: AgentConfig,
+        complete: Callable[..., Any] = litellm.completion,
+        end_tool: bool = True,
+    ):
         self.config = config
         self.complete = complete
-        self.messages = [{"role": "system", "content": config.system_prompt}]
+        protocol = (
+            "You are one participant in a conversation with another model. "
+            "Plain assistant text is private intermediate reasoning. "
+            "It is not sent to your partner. "
+            "To finish your turn, call final with a string message "
+            "containing only your final reply. "
+            "Only that message is relayed to your partner as user input. "
+            "You may reason over multiple steps before calling final. "
+        )
+        if end_tool:
+            protocol += (
+                "Alternatively, call end_conversation with a string reason "
+                "to end the entire conversation."
+            )
+        self.messages = [{"role": "system", "content": config.system_prompt + "\n\n" + protocol}]
 
     def query(self, end_tool: bool, timeout: float) -> dict[str, Any]:
         params = {
@@ -42,9 +76,13 @@ class DialogueAgent:
         }
         if self.config.api_key_env:
             params["api_key"] = os.environ[self.config.api_key_env]
+        tools = [copy.deepcopy(FINAL_TOOL)]
         if end_tool:
-            params.update(tools=[copy.deepcopy(END_CONVERSATION_TOOL)], tool_choice="auto")
+            tools.append(copy.deepcopy(END_CONVERSATION_TOOL))
+        params.update(tools=tools, tool_choice="auto")
+        started = time.perf_counter()
         response = self.complete(**params)
+        elapsed = time.perf_counter() - started
         # LiteLLM returns ModelResponse; accepting its dict form also makes testing simple.
         data = response if isinstance(response, dict) else response.model_dump()
         choices = data.get("choices", [])
@@ -52,8 +90,20 @@ class DialogueAgent:
             raise ValueError("Expected exactly one Chat Completions response choice")
         choice = choices[0]
         message = choice["message"]
+        reasoning = message.get("reasoning_content") or message.get("reasoning")
+        if not reasoning:
+            reasoning = (
+                "\n\n".join(
+                    block.get("thinking") or block.get("text") or ""
+                    for block in message.get("thinking_blocks") or []
+                    if block.get("type") in {"thinking", "text"}
+                )
+                or None
+            )
         return {
             "content": message.get("content"),
+            "reasoning": reasoning,
+            "elapsed_seconds": elapsed,
             "tool_calls": message.get("tool_calls") or [],
             "finish_reason": choice.get("finish_reason"),
             "usage": data.get("usage"),

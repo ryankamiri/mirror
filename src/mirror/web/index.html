@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Mirror · Trace viewer</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<body>
+<aside id="sidebar">
+  <div class="brand"><span class="mirror-icon">◒</span> mirror <span class="brand-tag">traces</span><button id="close-sidebar" class="icon-button" aria-label="Close sidebar">×</button></div>
+  <div class="search-wrap"><span aria-hidden="true">⌕</span><input id="search" placeholder="Search runs" aria-label="Search runs"></div>
+  <div class="list-heading"><span id="run-count">Conversations</span><button id="refresh" class="icon-button" aria-label="Refresh runs" title="Refresh runs">↻</button></div>
+  <nav id="run-list" aria-label="Conversation runs"></nav>
+  <div id="list-note" role="status"></div>
+  <footer><span class="local-dot"></span> Local workspace<button id="demo-toggle">Explore demos</button></footer>
+</aside>
+<div id="overlay"></div>
+<main>
+  <header><button id="open-sidebar" class="icon-button" aria-label="Open sidebar">☰</button><div><span class="eyebrow">CONVERSATION TRACE</span><h1 id="title">Mirror</h1></div><span id="status" class="status">Ready</span></header>
+  <section id="metadata" aria-label="Run details" hidden></section>
+  <div id="demo-banner" hidden>Demo trace · Illustrative data for exploring the viewer. No model API was called.</div>
+  <section id="conversation" aria-label="Conversation messages" aria-live="polite"></section>
+  <div id="empty"><div class="empty-icon">◒</div><h2>A conversation, reflected.</h2><p>Select a trace to follow two models in conversation.<br>Final replies up front. Reasoning a click away.</p><button id="empty-demo" class="primary">Explore demo traces</button><span class="empty-note">Your JSON runs appear here automatically.</span></div>
+  <div id="error" role="alert" hidden></div>
+  <div id="bottom-note" hidden>End of trace<span>Only final replies are relayed between models.</span></div>
+</main>
+</body></html>

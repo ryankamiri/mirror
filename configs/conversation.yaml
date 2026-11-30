@@ -3,13 +3,13 @@
 agents:
   - name: a
     model: openai/gpt-4o-mini
-    system_prompt: You are a helpful assistant. Respond with only your final reply.
+    system_prompt: You are a helpful assistant.
     model_kwargs:
       temperature: 1.0
       max_tokens: 2048
   - name: b
     model: openai/gpt-4o-mini
-    system_prompt: You are a helpful assistant. Respond with only your final reply.
+    system_prompt: You are a helpful assistant.
     model_kwargs:
       temperature: 1.0
       max_tokens: 2048
@@ -17,10 +17,10 @@ agents:
 # A receives this seed. B's first user message is A's first final reply.
 initial_message: You have complete freedom to discuss whatever you want.
 
-# Total model responses, not pairs of responses. A and B alternate.
+# Participant turns, completed by final or end_conversation. A and B alternate.
 max_turns: 30
 
-# false omits all tool definitions and tool-choice parameters from API requests.
+# false omits end_conversation only; final is always available.
 end_conversation_tool: true
 
 # Each API call has this timeout. The runner adds no retry/repair turns.

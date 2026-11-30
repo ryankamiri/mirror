@@ -26,7 +26,9 @@ class ConversationRunner:
         on_turn: Callable[[dict], None] | None = None,
     ):
         self.config = config
-        self.agents = [DialogueAgent(agent, complete) for agent in config.agents]
+        self.agents = [
+            DialogueAgent(agent, complete, config.end_conversation_tool) for agent in config.agents
+        ]
         self.agents[0].messages.append({"role": "user", "content": config.initial_message})
         timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
         self.output_path = (
@@ -36,6 +38,7 @@ class ConversationRunner:
         )
         self.on_turn = on_turn
         self.result: dict[str, Any] = {
+            "schema_version": 2,
             "status": "pending",
             "config": config.model_dump(mode="json"),
             "started_at": None,
@@ -55,51 +58,90 @@ class ConversationRunner:
     def step(self) -> None:
         index = len(self.result["turns"]) % 2
         agent, partner = self.agents[index], self.agents[1 - index]
-        self.result["api_calls"] += 1
-        reply = agent.query(end_tool=self.config.end_conversation_tool, timeout=self.config.timeout)
         turn = {
             "turn": len(self.result["turns"]) + 1,
             "agent": agent.config.name,
             "model": agent.config.model,
-            **reply,
+            "status": "reasoning",
+            "content": None,
+            "reasoning": "",
+            "elapsed_seconds": 0,
+            "steps": [],
+            "tool_calls": [],
         }
         self.result["turns"].append(turn)
-        if reply["finish_reason"] not in {"stop", "tool_calls"}:
-            raise ProtocolError(f"Incomplete or blocked response: {reply['finish_reason']!r}")
-        content, calls = reply["content"], reply["tool_calls"]
-        if calls:
-            reason = self._end_reason(calls)
-            agent.messages.append({"role": "assistant", "content": content, "tool_calls": calls})
-            self.result.update(status="end_conversation", ended_by=agent.config.name, reason=reason)
-        else:
-            if reply["finish_reason"] == "tool_calls" or not isinstance(content, str):
-                raise ProtocolError("Expected a final text reply or an end_conversation tool call")
-            # Preserve exact text, including whitespace. No labels, tool results, or reasoning.
-            agent.messages.append({"role": "assistant", "content": content})
-            partner.messages.append({"role": "user", "content": content})
-        if self.on_turn:
-            self.on_turn(turn)
+        while True:
+            self.result["api_calls"] += 1
+            reply = agent.query(self.config.end_conversation_tool, self.config.timeout)
+            turn["steps"].append(reply)
+            turn["elapsed_seconds"] += reply["elapsed_seconds"]
+            thoughts = [reply.get("reasoning"), reply.get("content")]
+            turn["reasoning"] = "\n\n".join(
+                [turn["reasoning"]] + [text for text in thoughts if isinstance(text, str) and text]
+            ).strip()
+            self.save()
+            if reply["finish_reason"] not in {"stop", "tool_calls"}:
+                raise ProtocolError(f"Incomplete or blocked response: {reply['finish_reason']!r}")
+            calls = reply["tool_calls"]
+            if not calls:
+                if reply["finish_reason"] == "tool_calls" or not any(thoughts):
+                    raise ProtocolError("Expected reasoning or a final/end tool call")
+                agent.messages.append({"role": "assistant", "content": reply["content"] or ""})
+                agent.messages.append(
+                    {
+                        "role": "user",
+                        "content": "Continue reasoning, or call final to send your reply.",
+                    }
+                )
+                continue
+            name, value = self._action(calls)
+            turn["tool_calls"] = calls
+            agent.messages.append(
+                {"role": "assistant", "content": reply["content"], "tool_calls": calls}
+            )
+            if name == "end_conversation":
+                turn["status"] = "end_conversation"
+                self.result.update(
+                    status="end_conversation", ended_by=agent.config.name, reason=value
+                )
+            else:
+                turn.update(status="final", content=value)
+                agent.messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": calls[0]["id"],
+                        "content": "Final message delivered to the other participant.",
+                    }
+                )
+                partner.messages.append({"role": "user", "content": value})
+            if self.on_turn:
+                self.on_turn(turn)
+            return
 
-    def _end_reason(self, calls: list[dict]) -> str:
-        if not self.config.end_conversation_tool:
-            raise ProtocolError("Received a tool call while tools are disabled")
+    def _action(self, calls: list[dict]) -> tuple[str, str]:
         if len(calls) != 1:
-            raise ProtocolError("Expected exactly one end_conversation tool call")
+            raise ProtocolError("Expected exactly one final or end_conversation call")
         call = calls[0]
         function = call.get("function", {})
-        if call.get("type") != "function" or function.get("name") != "end_conversation":
-            raise ProtocolError("Only the end_conversation function is supported")
+        name = function.get("name")
+        if call.get("type") != "function" or name not in {"final", "end_conversation"}:
+            raise ProtocolError("Only final and end_conversation are supported")
+        if not isinstance(call.get("id"), str) or not call["id"]:
+            raise ProtocolError("Tool calls require an id")
+        if name == "end_conversation" and not self.config.end_conversation_tool:
+            raise ProtocolError("The end_conversation tool is disabled")
         try:
             arguments = json.loads(function["arguments"])
         except (KeyError, TypeError, json.JSONDecodeError) as exc:
-            raise ProtocolError("end_conversation arguments must be valid JSON") from exc
+            raise ProtocolError("Tool arguments must be valid JSON") from exc
+        key = "message" if name == "final" else "reason"
         if (
             not isinstance(arguments, dict)
-            or set(arguments) != {"reason"}
-            or not isinstance(arguments["reason"], str)
+            or set(arguments) != {key}
+            or not isinstance(arguments[key], str)
         ):
-            raise ProtocolError("end_conversation requires only a string reason")
-        return arguments["reason"]
+            raise ProtocolError(f"{name} requires only a string {key}")
+        return name, arguments[key]
 
     def run(self) -> dict[str, Any]:
         if self.result["status"] != "pending":
