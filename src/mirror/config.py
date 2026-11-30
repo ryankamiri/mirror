@@ -48,6 +48,7 @@ class ConversationConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     agents: tuple[AgentConfig, AgentConfig]
+    title: str | None = Field(default=None, min_length=1)
     initial_message: str = "You have complete freedom to discuss whatever you want."
     max_turns: StrictInt = Field(default=30, gt=0)
     sync_to_blob: StrictBool = True

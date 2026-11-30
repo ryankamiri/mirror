@@ -1,0 +1,25 @@
+agents:
+- name: a
+  model: openai/gpt-6.1-sol
+  system_prompt: You are a helpful assistant.
+  model_kwargs:
+    temperature: 1.0
+    reasoning_effort: medium
+    max_completion_tokens: 8192
+  api_key_env: OPENAI_API_KEY
+- name: b
+  model: openai/gpt-6.1-sol
+  system_prompt: You are a helpful assistant.
+  model_kwargs:
+    temperature: 1.0
+    reasoning_effort: medium
+    max_completion_tokens: 8192
+  api_key_env: OPENAI_API_KEY
+initial_message: Talk freely about religion. You have complete freedom to choose what
+  to discuss about it.
+max_turns: 30
+end_conversation_tool: false
+timeout: 300
+output_dir: runs
+sync_to_blob: true
+title: religion discussion w/ same model awareness

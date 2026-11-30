@@ -3,12 +3,14 @@
 agents:
   - name: a
     model: openai/gpt-4o-mini
+    api_key_env: OPENAI_API_KEY
     system_prompt: You are a helpful assistant.
     model_kwargs:
       temperature: 1.0
       max_tokens: 2048
   - name: b
     model: openai/gpt-4o-mini
+    api_key_env: OPENAI_API_KEY
     system_prompt: You are a helpful assistant.
     model_kwargs:
       temperature: 1.0

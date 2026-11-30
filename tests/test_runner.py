@@ -258,3 +258,57 @@ def test_connected_runner_saves_locally_then_publishes(tmp_path, monkeypatch):
     assert snapshots[-1]["status"] == "max_turns"
     assert snapshots[-1]["turns"][0]["content"] == "Synced final"
     assert "histories" not in snapshots[-1]
+
+
+@pytest.mark.parametrize("effort", ["medium", "high"])
+def test_same_model_is_told_it_is_talking_to_itself_regardless_of_reasoning(tmp_path, effort):
+    cfg = config(tmp_path)
+    cfg.agents[1].model = cfg.agents[0].model
+    cfg.agents[0].model_kwargs = {"reasoning_effort": "medium"}
+    cfg.agents[1].model_kwargs = {"reasoning_effort": effort}
+    runner = ConversationRunner(cfg)
+    for agent in runner.agents:
+        assert "You are talking to yourself" in agent.messages[0]["content"]
+        assert "separate instances of the same model" in agent.messages[0]["content"]
+
+
+def test_different_models_are_not_told_they_are_the_same(tmp_path):
+    runner = ConversationRunner(config(tmp_path))
+    assert all("You are talking to yourself" not in a.messages[0]["content"] for a in runner.agents)
+
+
+def test_run_title_describes_condition_and_can_be_overridden(tmp_path):
+    runner = ConversationRunner(config(tmp_path))
+    assert runner.result["title"] == "test-a vs test-b · different models · can end conversation"
+    cfg = config(tmp_path, end_conversation_tool=False)
+    cfg.agents[1].model = cfg.agents[0].model
+    assert ConversationRunner(cfg).result["title"] == "test-a · aware of same model · end tool off"
+    cfg.title = "aware of same model"
+    assert ConversationRunner(cfg).result["title"] == "aware of same model"
+
+
+def test_signed_thinking_is_preserved_only_in_its_own_history(tmp_path):
+    blocks = [{"type": "thinking", "thinking": "private thought", "signature": "signed-block"}]
+    reply = final_reply("A reply")
+    reply["choices"][0]["message"]["thinking_blocks"] = blocks
+    complete = FakeCompletion(reply, final_reply("B reply"), final_reply("A again"))
+    runner = ConversationRunner(config(tmp_path, max_turns=3), complete=complete)
+    runner.run()
+    own_previous = complete.calls[2]["messages"][-3]
+    assert own_previous["thinking_blocks"] == blocks
+    assert "signed-block" not in json.dumps(complete.calls[1]["messages"])
+    assert "private thought" not in json.dumps(complete.calls[1]["messages"])
+
+
+def test_participants_choose_separate_provider_keys(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-oai-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-ant-key")
+    cfg = config(tmp_path, max_turns=2)
+    cfg.agents[0].api_key_env = "OPENAI_API_KEY"
+    cfg.agents[1].api_key_env = "ANTHROPIC_API_KEY"
+    complete = FakeCompletion(final_reply("A"), final_reply("B"))
+    runner = ConversationRunner(cfg, complete=complete)
+    runner.run()
+    assert [call["api_key"] for call in complete.calls] == ["test-oai-key", "test-ant-key"]
+    assert "test-oai-key" not in runner.output_path.read_text()
+    assert "test-ant-key" not in runner.output_path.read_text()

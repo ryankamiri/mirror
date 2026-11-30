@@ -28,8 +28,10 @@ class ConversationRunner:
         on_turn: Callable[[dict], None] | None = None,
     ):
         self.config = config
+        same_model = config.agents[0].model == config.agents[1].model
         self.agents = [
-            DialogueAgent(agent, complete, config.end_conversation_tool) for agent in config.agents
+            DialogueAgent(agent, complete, config.end_conversation_tool, same_model)
+            for agent in config.agents
         ]
         self.agents[0].messages.append({"role": "user", "content": config.initial_message})
         timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
@@ -42,7 +44,12 @@ class ConversationRunner:
         self.publisher = (
             BlobPublisher() if config.sync_to_blob and os.getenv("BLOB_READ_WRITE_TOKEN") else None
         )
+        models = [agent.model.split("/", 1)[-1] for agent in config.agents]
+        identity = "aware of same model" if same_model else "different models"
+        ending = "can end conversation" if config.end_conversation_tool else "end tool off"
+        title = config.title or f"{' vs '.join(dict.fromkeys(models))} · {identity} · {ending}"
         self.result: dict[str, Any] = {
+            "title": title,
             "schema_version": 2,
             "status": "pending",
             "config": config.model_dump(mode="json"),
@@ -93,10 +100,14 @@ class ConversationRunner:
             if reply["finish_reason"] not in {"stop", "tool_calls"}:
                 raise ProtocolError(f"Incomplete or blocked response: {reply['finish_reason']!r}")
             calls = reply["tool_calls"]
+            assistant_message = {"role": "assistant", "content": reply["content"]}
+            if reply.get("thinking_blocks"):
+                assistant_message["thinking_blocks"] = reply["thinking_blocks"]
             if not calls:
                 if reply["finish_reason"] == "tool_calls" or not any(thoughts):
                     raise ProtocolError("Expected reasoning or a final/end tool call")
-                agent.messages.append({"role": "assistant", "content": reply["content"] or ""})
+                assistant_message["content"] = reply["content"] or ""
+                agent.messages.append(assistant_message)
                 agent.messages.append(
                     {
                         "role": "user",
@@ -106,9 +117,8 @@ class ConversationRunner:
                 continue
             name, value = self._action(calls)
             turn["tool_calls"] = calls
-            agent.messages.append(
-                {"role": "assistant", "content": reply["content"], "tool_calls": calls}
-            )
+            assistant_message["tool_calls"] = calls
+            agent.messages.append(assistant_message)
             if name == "end_conversation":
                 turn["status"] = "end_conversation"
                 self.result.update(

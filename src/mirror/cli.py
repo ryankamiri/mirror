@@ -24,6 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "-o", "--output", type=Path, help="New JSON trajectory file; must not exist"
     )
+    parser.add_argument("--title", help="Descriptive name shown in the trace viewer")
     parser.add_argument("--max-turns", type=int, help="Participant turns, including an ending turn")
     parser.add_argument(
         "--end-conversation-tool", action=argparse.BooleanOptionalAction, default=None
@@ -36,6 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     runner = None
     try:
         values = load_config(args.config).model_dump()
+        if args.title is not None:
+            values["title"] = args.title
         if args.max_turns is not None:
             values["max_turns"] = args.max_turns
         if args.end_conversation_tool is not None:

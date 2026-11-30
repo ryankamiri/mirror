@@ -45,6 +45,7 @@ class DialogueAgent:
         config: AgentConfig,
         complete: Callable[..., Any] = litellm.completion,
         end_tool: bool = True,
+        self_conversation: bool = False,
     ):
         self.config = config
         self.complete = complete
@@ -57,6 +58,11 @@ class DialogueAgent:
             "Only that message is relayed to your partner as user input. "
             "You may reason over multiple steps before calling final. "
         )
+        if self_conversation:
+            protocol += (
+                "You are talking to yourself: both participants are separate instances "
+                "of the same model. This remains true even if your reasoning settings differ. "
+            )
         if end_tool:
             protocol += (
                 "Alternatively, call end_conversation with a string reason "
@@ -105,6 +111,7 @@ class DialogueAgent:
             "reasoning": reasoning,
             "elapsed_seconds": elapsed,
             "tool_calls": message.get("tool_calls") or [],
+            "thinking_blocks": message.get("thinking_blocks") or [],
             "finish_reason": choice.get("finish_reason"),
             "usage": data.get("usage"),
             "response_id": data.get("id"),

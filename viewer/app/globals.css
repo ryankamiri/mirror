@@ -618,3 +618,18 @@ footer > a {
   background: #ffffff0b;
   color: white;
 }
+@media (max-width: 760px) {
+  header {
+    flex-wrap: wrap;
+  }
+  header > div:not(.header-actions) {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .header-actions {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}

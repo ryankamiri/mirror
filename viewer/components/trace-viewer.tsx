@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { agentHref } from "@/lib/markdown";
 import {
   ending,
   finalText,
@@ -122,7 +123,8 @@ export default function TraceViewer({
     [traceError, setTraceError] = useState("");
   const [refresh, setRefresh] = useState(0),
     [sidebar, setSidebar] = useState(false),
-    [copied, setCopied] = useState(false);
+    [copied, setCopied] = useState(false),
+    [copiedAgent, setCopiedAgent] = useState(false);
   useEffect(() => {
     if (!runId && location.hash) {
       const hash = location.hash.slice(1);
@@ -172,6 +174,7 @@ export default function TraceViewer({
     setRun(null);
     setTraceError("");
     setCopied(false);
+    setCopiedAgent(false);
     setSidebar(false);
   }, [runId, demoMode]);
   useEffect(() => {
@@ -226,10 +229,14 @@ export default function TraceViewer({
       .toLowerCase()
       .includes(query.toLowerCase()),
   );
-  async function copyLink() {
+  async function copyLink(agent = false) {
     try {
-      await navigator.clipboard.writeText(location.href);
-      setCopied(true);
+      const url = agent && runId
+        ? new URL(agentHref(runId, demoMode), location.origin).href
+        : location.href;
+      await navigator.clipboard.writeText(url);
+      setCopied(!agent);
+      setCopiedAgent(agent);
     } catch {
       setTraceError(
         "Could not copy the link. Copy the address from your browser instead.",
@@ -323,8 +330,14 @@ export default function TraceViewer({
           </div>
           <div className="header-actions">
             {run && (
-              <button className="copy-link" onClick={copyLink}>
+              <button className="copy-link" onClick={() => copyLink()}>
                 {copied ? "Copied" : "Copy link"}
+              </button>
+            )}
+            {run && runId && (
+              <button className="copy-link" onClick={() => copyLink(true)}
+                title="Copy a Markdown transcript link that agents can read without JavaScript">
+                {copiedAgent ? "Agent link copied" : "Copy agent link"}
               </button>
             )}
             <span className="status">{status}</span>
