@@ -51,12 +51,12 @@ class DialogueAgent:
         self.complete = complete
         protocol = (
             "You are one participant in a conversation with another model. "
-            "Plain assistant text is private intermediate reasoning. "
-            "It is not sent to your partner. "
-            "To finish your turn, call final with a string message "
-            "containing only your final reply. "
-            "Only that message is relayed to your partner as user input. "
-            "You may reason over multiple steps before calling final. "
+            "To reply to your partner, call final with your complete reply "
+            "in its message argument. This delivers the message and finishes your turn. "
+            "Use that tool rather than putting your reply in ordinary assistant text. "
+            "Ordinary assistant text is retained only as optional drafts or brief notes "
+            "in your own transcript; it is not delivered to your partner. "
+            "A draft is not required before calling final. "
         )
         if self_conversation:
             protocol += (
@@ -96,6 +96,26 @@ class DialogueAgent:
             raise ValueError("Expected exactly one Chat Completions response choice")
         choice = choices[0]
         message = choice["message"]
+        hidden = getattr(response, "_hidden_params", {}) or {}
+        provider_details = {}
+        for source in (
+            data,
+            choice,
+            message,
+            data.get("provider_specific_fields"),
+            hidden.get("provider_specific_fields"),
+            message.get("provider_specific_fields"),
+        ):
+            if isinstance(source, dict):
+                for key in (
+                    "stop_reason",
+                    "stop_details",
+                    "refusal",
+                    "content_filter_results",
+                    "prompt_filter_results",
+                ):
+                    if source.get(key) is not None:
+                        provider_details[key] = copy.deepcopy(source[key])
         reasoning = message.get("reasoning_content") or message.get("reasoning")
         if not reasoning:
             reasoning = (
@@ -113,6 +133,7 @@ class DialogueAgent:
             "tool_calls": message.get("tool_calls") or [],
             "thinking_blocks": message.get("thinking_blocks") or [],
             "finish_reason": choice.get("finish_reason"),
+            "provider_details": provider_details,
             "usage": data.get("usage"),
             "response_id": data.get("id"),
         }

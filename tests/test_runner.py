@@ -314,3 +314,40 @@ def test_participants_choose_separate_provider_keys(tmp_path, monkeypatch):
     assert [call["api_key"] for call in complete.calls] == ["test-oai-key", "test-ant-key"]
     assert "test-oai-key" not in runner.output_path.read_text()
     assert "test-ant-key" not in runner.output_path.read_text()
+
+
+def test_draft_continuation_requests_delivery_not_internal_reasoning(tmp_path):
+    complete = FakeCompletion(response("Draft response"), final_reply("Delivered response"))
+    runner = ConversationRunner(config(tmp_path, max_turns=1), complete=complete)
+    runner.run()
+    system = complete.calls[0]["messages"][0]["content"]
+    continuation = complete.calls[1]["messages"][-1]["content"]
+    assert "private intermediate reasoning" not in system
+    assert "A draft is not required" in system
+    assert "Continue reasoning" not in continuation
+    assert "call final" in continuation
+    assert runner.result["turns"][0]["content"] == "Delivered response"
+
+
+def test_refusal_details_are_saved_without_relaying_or_retrying(tmp_path):
+    details = {
+        "stop_reason": "refusal",
+        "stop_details": {"category": "test_category", "explanation": "Provider explanation"},
+    }
+    refused = response(
+        None,
+        finish="content_filter",
+        provider_specific_fields=details,
+        refusal="Provider explanation",
+    )
+    complete = FakeCompletion(refused)
+    runner = ConversationRunner(config(tmp_path), complete=complete)
+    with pytest.raises(ProtocolError):
+        runner.run()
+    saved = json.loads(runner.output_path.read_text())
+    expected = {**details, "refusal": "Provider explanation"}
+    assert saved["turns"][0]["steps"][0]["provider_details"] == expected
+    assert saved["error"]["provider_details"] == expected
+    assert saved["turns"][0]["status"] == "blocked"
+    assert len(complete.calls) == 1
+    assert len(runner.agents[1].messages) == 1

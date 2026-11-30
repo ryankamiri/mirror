@@ -102,3 +102,72 @@ def test_real_completion_transport_relay_and_terminal_tool(tmp_path, monkeypatch
             ]
         else:
             assert [tool["function"]["name"] for tool in body["tools"]] == ["final"]
+
+
+def test_anthropic_transport_retains_actual_refusal_metadata(tmp_path, monkeypatch):
+    from mirror.runner import ProtocolError
+
+    details = {"category": "test_category", "explanation": "Test provider refusal"}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            payload = json.dumps(
+                {
+                    "id": "msg-test-refusal",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": "claude-opus-5-5",
+                    "content": [],
+                    "stop_reason": "refusal",
+                    "stop_sequence": None,
+                    "stop_details": details,
+                    "usage": {"input_tokens": 10, "output_tokens": 0},
+                }
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setenv("MIRROR_ANT_TEST_KEY", "local-test-key")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        cfg = ConversationConfig(
+            agents=[
+                {
+                    "name": name,
+                    "model": "anthropic/claude-opus-5-5",
+                    "api_key_env": "MIRROR_ANT_TEST_KEY",
+                    "model_kwargs": {
+                        "api_base": f"http://127.0.0.1:{server.server_port}",
+                        "reasoning_effort": "medium",
+                        "max_tokens": 8192,
+                    },
+                }
+                for name in ("a", "b")
+            ],
+            max_turns=1,
+            sync_to_blob=False,
+            end_conversation_tool=False,
+            output_dir=tmp_path,
+        )
+        runner = ConversationRunner(cfg)
+        with pytest.raises(ProtocolError):
+            runner.run()
+        saved = json.loads(runner.output_path.read_text())
+        diagnostic = saved["turns"][0]["steps"][0]["provider_details"]
+        assert diagnostic["stop_reason"] == "refusal"
+        assert diagnostic["stop_details"] == details
+        assert diagnostic["refusal"] == "Test provider refusal"
+        assert saved["error"]["provider_details"] == diagnostic
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

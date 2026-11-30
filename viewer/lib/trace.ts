@@ -17,6 +17,7 @@ export type Step = {
   finish_reason?: string;
   usage?: unknown;
   response_id?: string;
+  provider_details?: Record<string, unknown>;
 };
 export type Turn = Step & {
   turn?: number;
@@ -158,6 +159,7 @@ export function sharedTrace(input: unknown): Trace {
     tool_calls: step.tool_calls,
     finish_reason: step.finish_reason,
     usage: step.usage,
+    provider_details: step.provider_details,
   });
   const cleanAgent = (a: Agent): Agent => ({
     name: a.name,

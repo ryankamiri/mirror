@@ -101,6 +101,9 @@ class ConversationRunner:
             ).strip()
             self.save()
             if reply["finish_reason"] not in {"stop", "tool_calls"}:
+                turn["status"] = (
+                    "blocked" if reply["finish_reason"] == "content_filter" else "incomplete"
+                )
                 raise ProtocolError(f"Incomplete or blocked response: {reply['finish_reason']!r}")
             calls = reply["tool_calls"]
             assistant_message = {"role": "assistant", "content": reply["content"]}
@@ -114,7 +117,11 @@ class ConversationRunner:
                 agent.messages.append(
                     {
                         "role": "user",
-                        "content": "Continue reasoning, or call final to send your reply.",
+                        "content": (
+                            "Your previous text was not sent to the other participant. "
+                            "To deliver your reply, call final with the complete message "
+                            "in its message argument."
+                        ),
                     }
                 )
                 continue
@@ -190,6 +197,10 @@ class ConversationRunner:
             self.result.update(
                 status="error", error={"type": type(exc).__name__, "message": str(exc)}
             )
+            if self.result["turns"]:
+                steps = self.result["turns"][-1]["steps"]
+                if steps and steps[-1].get("provider_details"):
+                    self.result["error"]["provider_details"] = steps[-1]["provider_details"]
             raise
         finally:
             self.result["finished_at"] = datetime.now(UTC).isoformat()

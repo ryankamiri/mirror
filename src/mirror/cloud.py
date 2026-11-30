@@ -59,6 +59,7 @@ def shared_trace(trace: dict) -> dict:
         "tool_calls",
         "finish_reason",
         "usage",
+        "provider_details",
     }
     data["turns"] = []
     for turn in trace["turns"]:
