@@ -26,3 +26,6 @@ end_conversation_tool: true
 # Each API call has this timeout. The runner adds no retry/repair turns.
 timeout: 120
 output_dir: runs
+
+# Automatically sync when BLOB_READ_WRITE_TOKEN is configured locally.
+sync_to_blob: true

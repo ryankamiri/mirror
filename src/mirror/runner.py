@@ -1,6 +1,7 @@
 """A linear query -> relay loop, with an optional terminal tool and turn cap."""
 
 import json
+import os
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -10,6 +11,7 @@ from uuid import uuid4
 import litellm
 
 from mirror.agent import DialogueAgent
+from mirror.cloud import BlobPublisher
 from mirror.config import ConversationConfig
 
 
@@ -37,6 +39,9 @@ class ConversationRunner:
             else (config.output_dir / f"{timestamp}-{uuid4().hex[:8]}.json")
         )
         self.on_turn = on_turn
+        self.publisher = (
+            BlobPublisher() if config.sync_to_blob and os.getenv("BLOB_READ_WRITE_TOKEN") else None
+        )
         self.result: dict[str, Any] = {
             "schema_version": 2,
             "status": "pending",
@@ -48,12 +53,17 @@ class ConversationRunner:
             "histories": {agent.config.name: agent.messages for agent in self.agents},
         }
 
+        if self.publisher:
+            self.result["sharing"] = {"id": self.publisher.run_id, "url": self.publisher.url}
+
     def save(self) -> None:
         temporary = self.output_path.with_suffix(self.output_path.suffix + ".tmp")
         temporary.write_text(
             json.dumps(self.result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
         temporary.replace(self.output_path)
+        if self.publisher:
+            self.publisher.publish(self.result)
 
     def step(self) -> None:
         index = len(self.result["turns"]) % 2

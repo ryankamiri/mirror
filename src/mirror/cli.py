@@ -5,6 +5,8 @@ import json
 import sys
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 from mirror.config import ConversationConfig, load_config
 from mirror.runner import ConversationRunner
 
@@ -16,6 +18,7 @@ def print_turn(turn: dict) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    load_dotenv()
     parser = argparse.ArgumentParser(description="Alternate final replies between two models.")
     parser.add_argument("-c", "--config", type=Path, default=Path("configs/conversation.yaml"))
     parser.add_argument(
@@ -25,6 +28,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--end-conversation-tool", action=argparse.BooleanOptionalAction, default=None
     )
+    parser.add_argument("--sync-to-blob", action=argparse.BooleanOptionalAction, default=None)
     parser.add_argument(
         "--dry-run", action="store_true", help="Validate config without calling a model"
     )
@@ -36,11 +40,15 @@ def main(argv: list[str] | None = None) -> int:
             values["max_turns"] = args.max_turns
         if args.end_conversation_tool is not None:
             values["end_conversation_tool"] = args.end_conversation_tool
+        if args.sync_to_blob is not None:
+            values["sync_to_blob"] = args.sync_to_blob
         config = ConversationConfig.model_validate(values)
         if args.dry_run:
             print(json.dumps(config.model_dump(mode="json"), indent=2))
             return 0
         runner = ConversationRunner(config, output_path=args.output, on_turn=print_turn)
+        if runner.publisher:
+            print(f"Live trace: {runner.publisher.url}", file=sys.stderr)
         result = runner.run()
         print(f"\nStopped: {result['status']}; API calls: {result['api_calls']}", file=sys.stderr)
         if result["status"] == "end_conversation":

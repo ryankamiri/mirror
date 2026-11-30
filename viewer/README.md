@@ -33,11 +33,21 @@ Local IDs can contain nested directories, such as `/runs/experiment/run.json`. B
 2. Set the Vercel project's **Root Directory** to `viewer`. Use its detected Next.js framework and default build/output settings.
 3. Create and connect a **private Vercel Blob store**. The server needs `BLOB_READ_WRITE_TOKEN`. Set `MIRROR_STORAGE=blob` for the deployment.
 4. Deploy. Use the resulting production URL as `MIRROR_SITE_URL` in your local upload environment.
-5. Upload the individual runs you want to share using the command below. No trace has been uploaded as part of this migration.
+5. Set the same Blob token and production URL in the runner’s ignored root `.env`. New runs automatically sync as described below, or upload an existing trace with the manual command.
 
-The Blob store is private at the storage layer. The viewer deliberately provides public, read-only listing and run routes for uploaded traces. Anyone able to access the deployed viewer can read the uploaded conversations and reasoning. The app does not implement visitor accounts or per-run authorization. Keep unshared runs on your Mac. No public upload endpoint is provided, and the Blob token must never be a `NEXT_PUBLIC_` variable.
+The Blob store is private at the storage layer. The viewer deliberately provides public, read-only listing and run routes for uploaded traces. Anyone able to access the deployed viewer can read the uploaded conversations and reasoning. The app does not implement visitor accounts or per-run authorization. Use `--no-sync-to-blob` for runs you want to keep on your Mac. No public upload endpoint is provided, and the Blob token must never be a `NEXT_PUBLIC_` variable.
 
 Official references: [Private Blob storage](https://vercel.com/docs/vercel-blob/private-storage), [Blob SDK](https://vercel.com/docs/vercel-blob/using-blob-sdk).
+
+## Automatic runner sync
+
+The production viewer is https://mirror-one-wheat.vercel.app. Its Vercel project deploys the `viewer` directory from GitHub `main` and reads a connected private `mirror-blob` store.
+
+The Python CLI loads the repository's ignored `.env`. With `BLOB_READ_WRITE_TOKEN` and `MIRROR_SITE_URL` configured, ordinary `uv run mirror-run -c configs/conversation.yaml` runs automatically upload a filtered trace and print its live `/runs/<id>` link. Each run gets a UUID. Reasoning updates are throttled to five seconds, and final turns and termination flush immediately. Local JSON is always saved first. Upload failures log the exception type and retry on later saves without stopping the conversation.
+
+`sync_to_blob: true` is the default. Disable it per config or use `--no-sync-to-blob`. Without a Blob token, the runner saves locally only. The root `.env` is for the runner; `viewer/.env.local` is for Next.js and the manual sharing command. Both are ignored by Git.
+
+The browser receives no storage token. The deployed API exposes GET routes only, so visitors can read traces but cannot upload, overwrite, or delete them. Writing requires the private token held by your local runner and Vercel server environment.
 
 ## Upload a selected trace
 
@@ -74,4 +84,4 @@ npm --prefix viewer run build
 npm --prefix viewer run start
 ```
 
-Tests cover local file discovery, traversal/symlink rejection, Blob pagination and fresh reads with a mocked SDK, final-tool decoding, routes, and the sharing projection. Real Blob upload/download needs your connected store and token and has not been exercised here.
+Tests cover local file discovery, traversal/symlink rejection, Blob pagination and fresh reads with a mocked SDK, final-tool decoding, routes, and the sharing projection. The connected private store was verified with an actual upload. Production read routes and rejected write requests are checked during deployment.

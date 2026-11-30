@@ -79,6 +79,7 @@ def test_real_completion_transport_relay_and_terminal_tool(tmp_path, monkeypatch
                 for name in ("a", "b")
             ],
             max_turns=2,
+            sync_to_blob=False,
             end_conversation_tool=end_tool,
             output_dir=tmp_path,
         )

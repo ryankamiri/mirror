@@ -15,6 +15,7 @@ def config(tmp_path, **overrides):
                 {"name": "b", "model": "openai/test-b"},
             ],
             "initial_message": "seed",
+            "sync_to_blob": False,
             "max_turns": 4,
             "output_dir": str(tmp_path),
             **overrides,
@@ -231,3 +232,29 @@ def test_api_key_env_is_not_saved(tmp_path, monkeypatch):
     runner.run()
     assert complete.calls[0]["api_key"] == "secret-test-key"
     assert "secret-test-key" not in runner.output_path.read_text()
+
+
+def test_connected_runner_saves_locally_then_publishes(tmp_path, monkeypatch):
+    from mirror.cloud import BlobPublisher
+
+    monkeypatch.setenv("BLOB_READ_WRITE_TOKEN", "test-token")
+    monkeypatch.setenv("MIRROR_SITE_URL", "https://mirror.example")
+    snapshots = []
+    output = tmp_path / "synced.json"
+
+    def upload(path, body, **kwargs):
+        assert output.exists()
+        snapshots.append(json.loads(body))
+
+    publisher = BlobPublisher(upload, "connected-run")
+    monkeypatch.setattr("mirror.runner.BlobPublisher", lambda: publisher)
+    runner = ConversationRunner(
+        config(tmp_path, max_turns=1, sync_to_blob=True),
+        complete=FakeCompletion(final_reply("Synced final")),
+        output_path=output,
+    )
+    result = runner.run()
+    assert result["sharing"]["url"] == "https://mirror.example/runs/connected-run"
+    assert snapshots[-1]["status"] == "max_turns"
+    assert snapshots[-1]["turns"][0]["content"] == "Synced final"
+    assert "histories" not in snapshots[-1]
