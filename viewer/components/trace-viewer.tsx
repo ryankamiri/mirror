@@ -162,12 +162,8 @@ export default function TraceViewer({
       }
     };
     void load();
-    const timer = setInterval(() => {
-      if (!document.hidden) void load();
-    }, 5000);
     return () => {
       controller.abort();
-      clearInterval(timer);
     };
   }, [demoMode, runId, refresh, router]);
   useEffect(() => {
@@ -180,6 +176,13 @@ export default function TraceViewer({
   useEffect(() => {
     if (!runId) return;
     const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      timer = setTimeout(() => {
+        if (document.hidden) schedule();
+        else void load();
+      }, 15000);
+    };
     const load = async () => {
       try {
         let data: Trace;
@@ -197,17 +200,15 @@ export default function TraceViewer({
           JSON.stringify(previous) === JSON.stringify(data) ? previous : data,
         );
         setTraceError("");
+        if (!demoMode && !controller.signal.aborted && ["pending", "running"].includes(data.status)) schedule();
       } catch (error) {
         if (!controller.signal.aborted) setTraceError((error as Error).message);
       }
     };
     void load();
-    const timer = setInterval(() => {
-      if (!demoMode && !document.hidden) void load();
-    }, 5000);
     return () => {
       controller.abort();
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, [runId, demoMode, refresh]);
   useEffect(() => {
@@ -269,7 +270,7 @@ export default function TraceViewer({
         </div>
         <div className="list-heading">
           <span>
-            {demoMode ? "Demo traces" : "Conversations"} · {runs.length}
+            {demoMode ? "Demo traces" : "Conversations"} · {listError ? "unavailable" : runs.length}
           </span>
           <button
             className="icon-button"
@@ -296,7 +297,7 @@ export default function TraceViewer({
           ))}
           {!filtered.length && (
             <p className="unavailable no-runs">
-              {query ? "No matching conversations." : "No runs yet."}
+              {listError ? "Run list temporarily unavailable." : query ? "No matching conversations." : "No runs yet."}
             </p>
           )}
         </nav>
@@ -307,7 +308,7 @@ export default function TraceViewer({
         )}
         <footer>
           <span className="local-dot" />
-          {storage === "blob" ? "Shared traces" : "Local workspace"}
+          {storage === "local" ? "Local workspace" : "Shared traces"}
           <Link href={demoMode ? "/" : "/demos"}>
             {demoMode ? "Back to my runs" : "Explore demos"}
           </Link>

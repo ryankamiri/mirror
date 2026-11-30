@@ -1,0 +1,21 @@
+services:
+  mirror-storage:
+    image: node:22-alpine
+    container_name: mirror-storage
+    restart: unless-stopped
+    command: ["node", "/app/server.mjs"]
+    env_file: .env
+    volumes:
+      - ./server.mjs:/app/server.mjs:ro
+      - ./data:/data
+    networks:
+      - tailortom
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    cpus: 0.25
+networks:
+  tailortom:
+    external: true
+    name: tailortom_tailortom

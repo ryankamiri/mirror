@@ -15,6 +15,7 @@ import demos from "../data/demos.json";
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("local storage", () => {
@@ -53,7 +54,14 @@ describe("local storage", () => {
   });
 });
 describe("private Blob storage", () => {
-  it("uses fresh authenticated reads and paginates listings", async () => {
+  it("reports blocked storage instead of silently treating it as corrupt JSON", async () => {
+    vi.stubEnv("MIRROR_STORAGE", "blob");
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", "test-token");
+    vi.mocked(list).mockResolvedValue({ blobs: [{ pathname: "runs/test.json" }], hasMore: false } as any);
+    vi.mocked(get).mockRejectedValue(new Error("403 store blocked"));
+    await expect(listRuns()).rejects.toThrow("storage is unavailable");
+  });
+  it("uses cached authenticated reads and paginates listings", async () => {
     vi.stubEnv("MIRROR_STORAGE", "blob");
     vi.stubEnv("BLOB_READ_WRITE_TOKEN", "test-only-token");
     vi.mocked(list)
@@ -82,7 +90,7 @@ describe("private Blob storage", () => {
     });
     expect(get).toHaveBeenCalledWith("runs/first.json", {
       access: "private",
-      useCache: false,
+      useCache: true,
     });
     await expect(readRun("../hidden")).rejects.toThrow("Invalid trace id");
   });
@@ -95,5 +103,32 @@ describe("private Blob storage", () => {
     vi.stubEnv("VERCEL", "1");
     vi.stubEnv("MIRROR_STORAGE", "local");
     expect(() => storageMode()).toThrow("unavailable on Vercel");
+  });
+});
+
+describe("VPS storage", () => {
+  it("uses a cached read-only index instead of fetching every trace", async () => {
+    vi.stubEnv("MIRROR_STORAGE", "vps");
+    vi.stubEnv("MIRROR_STORAGE_URL", "https://storage.example/mirror-storage");
+    vi.stubEnv("MIRROR_READ_TOKEN", "read-only-test");
+    const fetcher = vi.fn().mockResolvedValue(Response.json({ runs: [{ id: "one" }], unreadable: [] }));
+    vi.stubGlobal("fetch", fetcher);
+    const result = await listRuns();
+    expect(result.storage).toBe("vps");
+    expect(result.runs).toHaveLength(1);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledWith("https://storage.example/mirror-storage/runs", expect.objectContaining({
+      headers: { Authorization: "Bearer read-only-test" }, cache: "force-cache", next: { revalidate: 30 },
+    }));
+  });
+  it("distinguishes missing traces from unavailable storage", async () => {
+    vi.stubEnv("MIRROR_STORAGE", "vps");
+    vi.stubEnv("MIRROR_STORAGE_URL", "https://storage.example");
+    vi.stubEnv("MIRROR_READ_TOKEN", "read-only-test");
+    const fetcher = vi.fn().mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(readRun("missing")).rejects.toBeInstanceOf((await import("../lib/storage")).TraceNotFoundError);
+    await expect(readRun("blocked")).rejects.toThrow("storage is unavailable");
   });
 });

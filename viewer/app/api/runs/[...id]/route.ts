@@ -1,6 +1,5 @@
-import { readRun } from "@/lib/storage";
+import { readRun, TraceNotFoundError } from "@/lib/storage";
 import { traceMarkdown } from "@/lib/markdown";
-export const dynamic = "force-dynamic";
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string[] }> },
@@ -20,10 +19,11 @@ export async function GET(
     return Response.json(trace, {
       headers: { "Cache-Control": "no-store" },
     });
-  } catch {
+  } catch (error) {
+    const missing = error instanceof TraceNotFoundError;
     return Response.json(
-      { error: "Trace not found or unreadable. It may have been removed." },
-      { status: 404 },
+      { error: missing ? "Trace not found. It may have been removed." : "Trace storage is unavailable. Stored conversations have not been deleted." },
+      { status: missing ? 404 : 503, headers: { "Cache-Control": "no-store" } },
     );
   }
 }

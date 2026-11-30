@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import time
+from urllib.request import Request, urlopen
 from uuid import uuid4
 
 from vercel.blob.sync import put_blob
@@ -113,3 +114,26 @@ class BlobPublisher:
         self.last_digest = digest
         self.uploaded = True
         return True
+
+
+class VpsPublisher(BlobPublisher):
+    def __init__(self, run_id=None):
+        self.endpoint = os.environ["MIRROR_STORAGE_URL"].rstrip("/")
+        self.token = os.environ["MIRROR_WRITE_TOKEN"]
+        if not self.endpoint.startswith("https://"):
+            raise ValueError("MIRROR_STORAGE_URL must use HTTPS")
+        super().__init__(self.upload_trace, run_id)
+
+    def upload_trace(self, pathname, body, **options):
+        request = Request(
+            f"{self.endpoint}/{pathname.removesuffix('.json')}",
+            data=body,
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Content-Type": "application/json",
+            },
+            method="PUT",
+        )
+        with urlopen(request, timeout=20) as response:
+            if response.status != 200:
+                raise RuntimeError("Storage upload failed")

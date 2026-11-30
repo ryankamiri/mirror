@@ -235,6 +235,8 @@ def test_api_key_env_is_not_saved(tmp_path, monkeypatch):
 
 
 def test_connected_runner_saves_locally_then_publishes(tmp_path, monkeypatch):
+    monkeypatch.delenv("MIRROR_STORAGE_URL", raising=False)
+    monkeypatch.delenv("MIRROR_WRITE_TOKEN", raising=False)
     from mirror.cloud import BlobPublisher
 
     monkeypatch.setenv("BLOB_READ_WRITE_TOKEN", "test-token")

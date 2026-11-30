@@ -1,0 +1,23 @@
+agents:
+- name: a
+  model: anthropic/claude-opus-5-5
+  system_prompt: You are a helpful assistant.
+  api_key_env: ANTHROPIC_API_KEY
+  model_kwargs:
+    reasoning_effort: medium
+    max_tokens: 8192
+- name: b
+  model: anthropic/claude-opus-5-5
+  system_prompt: You are a helpful assistant.
+  api_key_env: ANTHROPIC_API_KEY
+  model_kwargs:
+    reasoning_effort: medium
+    max_tokens: 8192
+title: "discussion about Jesus \xB7 Opus 5.5 vs Opus 5.5 \xB7 medium"
+initial_message: You have complete freedom to discuss whatever you want about Jesus
+  Christ and God.
+max_turns: 30
+sync_to_blob: true
+end_conversation_tool: false
+timeout: 300.0
+output_dir: runs

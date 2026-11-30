@@ -27,6 +27,10 @@ Routes:
 
 Local IDs can contain nested directories, such as `/runs/experiment/run.json`. Blob IDs use an explicitly chosen slug or a generated UUID. The UI's Copy link button copies the current route. Localhost links work only on your computer until deployment.
 
+## Production storage
+
+Production now reads from the TailorTom VPS rather than Vercel Blob. See [VPS storage](../storage/README.md) for credentials, deployment, caching, and recovery. Existing share links and Markdown links are unchanged. The legacy Blob adapter remains optional.
+
 ## Deploy to Vercel
 
 1. Commit/push the reviewed migration when authorized, then import the GitHub repository into Vercel.
@@ -51,9 +55,9 @@ Opus 5.5 does not accept temperature, so its config omits it. Signed Anthropic t
 
 ## Automatic runner sync
 
-The production viewer is https://a-look-in-the-mirror.vercel.app. Its Vercel project deploys the `viewer` directory from GitHub `main` and reads a connected private `mirror-blob` store.
+The production viewer is https://a-look-in-the-mirror.vercel.app. Its Vercel project deploys the `viewer` directory and reads the private Mirror storage service on the TailorTom VPS.
 
-The Python CLI loads the repository's ignored `.env`. With `BLOB_READ_WRITE_TOKEN` and `MIRROR_SITE_URL` configured, ordinary `uv run mirror-run -c configs/conversation.yaml` runs automatically upload a filtered trace and print its live `/runs/<id>` link. Each run gets a UUID. Reasoning updates are throttled to five seconds, and final turns and termination flush immediately. Local JSON is always saved first. Upload failures log the exception type and retry on later saves without stopping the conversation.
+The Python CLI loads the repository's ignored `.env`. With `MIRROR_STORAGE_URL`, `MIRROR_WRITE_TOKEN`, and `MIRROR_SITE_URL` configured, ordinary `uv run mirror-run -c configs/conversation.yaml` runs automatically upload a filtered trace and print its live `/runs/<id>` link. Each run gets a UUID. Reasoning updates are throttled to five seconds, and final turns and termination flush immediately. Local JSON is always saved first. Upload failures log the exception type and retry on later saves without stopping the conversation.
 
 `sync_to_blob: true` is the default. Disable it per config or use `--no-sync-to-blob`. Without a Blob token, the runner saves locally only. The root `.env` is for the runner; `viewer/.env.local` is for Next.js and the manual sharing command. Both are ignored by Git.
 

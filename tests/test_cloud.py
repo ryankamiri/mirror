@@ -80,3 +80,35 @@ def test_reasoning_sync_is_throttled_but_final_state_flushes(monkeypatch):
     data["status"] = "max_turns"
     assert publisher.publish(data)
     assert upload.call_count == 2
+
+
+def test_vps_publisher_uses_write_token_and_stable_id(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from mirror.cloud import VpsPublisher
+
+    monkeypatch.setenv("MIRROR_STORAGE_URL", "https://storage.example/mirror-storage")
+    monkeypatch.setenv("MIRROR_WRITE_TOKEN", "private-write-key")
+    connection = MagicMock()
+    connection.__enter__.return_value.status = 200
+    send = Mock(return_value=connection)
+    monkeypatch.setattr("mirror.cloud.urlopen", send)
+    publisher = VpsPublisher("existing-run")
+    assert publisher.publish(trace())
+    request = send.call_args.args[0]
+    assert request.full_url == "https://storage.example/mirror-storage/runs/existing-run"
+    assert request.method == "PUT"
+    assert request.get_header("Authorization") == "Bearer private-write-key"
+    assert "private-write-key" not in request.data.decode()
+    assert "histories" not in request.data.decode()
+
+
+def test_vps_credentials_are_never_sent_over_plain_http(monkeypatch):
+    import pytest
+
+    from mirror.cloud import VpsPublisher
+
+    monkeypatch.setenv("MIRROR_STORAGE_URL", "http://storage.example")
+    monkeypatch.setenv("MIRROR_WRITE_TOKEN", "private-write-key")
+    with pytest.raises(ValueError, match="HTTPS"):
+        VpsPublisher()

@@ -1,5 +1,4 @@
 import { listRuns } from "@/lib/storage";
-export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     return Response.json(await listRuns(), {
@@ -9,7 +8,7 @@ export async function GET() {
     return Response.json(
       {
         error:
-          "Trace storage unavailable. Check the server storage configuration.",
+          "Trace storage is temporarily unavailable. Your saved conversations have not been deleted.",
       },
       { status: 503 },
     );

@@ -11,7 +11,7 @@ from uuid import uuid4
 import litellm
 
 from mirror.agent import DialogueAgent
-from mirror.cloud import BlobPublisher
+from mirror.cloud import BlobPublisher, VpsPublisher
 from mirror.config import ConversationConfig
 
 
@@ -41,9 +41,12 @@ class ConversationRunner:
             else (config.output_dir / f"{timestamp}-{uuid4().hex[:8]}.json")
         )
         self.on_turn = on_turn
-        self.publisher = (
-            BlobPublisher() if config.sync_to_blob and os.getenv("BLOB_READ_WRITE_TOKEN") else None
-        )
+        self.publisher = None
+        if config.sync_to_blob:
+            if os.getenv("MIRROR_STORAGE_URL") and os.getenv("MIRROR_WRITE_TOKEN"):
+                self.publisher = VpsPublisher()
+            elif os.getenv("BLOB_READ_WRITE_TOKEN"):
+                self.publisher = BlobPublisher()
         models = [agent.model.split("/", 1)[-1] for agent in config.agents]
         identity = "aware of same model" if same_model else "different models"
         ending = "can end conversation" if config.end_conversation_tool else "end tool off"
