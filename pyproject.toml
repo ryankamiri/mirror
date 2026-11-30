@@ -9,14 +9,12 @@ description = "A minimal LiteLLM harness for conversations between two model ins
 requires-python = ">=3.11"
 dependencies = [
   "litellm>=1.80,<2",
-  "markdown-it-py>=3,<5",
   "pydantic>=2.10,<3",
   "PyYAML>=6,<7",
 ]
 
 [project.scripts]
 mirror-run = "mirror.cli:main"
-mirror-view = "mirror.viewer:main"
 
 [dependency-groups]
 dev = ["pytest>=8,<10", "ruff>=0.9,<1"]
