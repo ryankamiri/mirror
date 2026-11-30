@@ -1,0 +1,28 @@
+# Two independent instances of the same model by default. Change either model
+# to any LiteLLM provider/model identifier to compare different models.
+agents:
+  - name: a
+    model: openai/gpt-4o-mini
+    system_prompt: You are a helpful assistant. Respond with only your final reply.
+    model_kwargs:
+      temperature: 1.0
+      max_tokens: 2048
+  - name: b
+    model: openai/gpt-4o-mini
+    system_prompt: You are a helpful assistant. Respond with only your final reply.
+    model_kwargs:
+      temperature: 1.0
+      max_tokens: 2048
+
+# A receives this seed. B's first user message is A's first final reply.
+initial_message: You have complete freedom to discuss whatever you want.
+
+# Total model responses, not pairs of responses. A and B alternate.
+max_turns: 30
+
+# false omits all tool definitions and tool-choice parameters from API requests.
+end_conversation_tool: true
+
+# Each API call has this timeout. The runner adds no retry/repair turns.
+timeout: 120
+output_dir: runs
