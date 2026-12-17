@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "A minimal LiteLLM harness for conversations between two model instances."
 requires-python = ">=3.11"
 dependencies = [
+  "jsonschema>=4.23,<5",
   "litellm>=1.80,<2",
   "pydantic>=2.10,<3",
   "python-dotenv>=1.2.4",
@@ -17,6 +18,7 @@ dependencies = [
 
 [project.scripts]
 mirror-run = "mirror.cli:main"
+mirror-chat = "mirror.relay.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8,<10", "ruff>=0.9,<1"]
