@@ -7,17 +7,10 @@ import sqlite3
 import subprocess
 from pathlib import Path
 
-from mirror.relay.paths import codex_executable
+from mirror.relay.antigravity import AntigravityAdapter
+from mirror.relay.paths import alive, codex_executable
 from mirror.relay.settings import load_settings
 from mirror.relay.store import RelayError
-
-
-def alive(pid):
-    try:
-        os.kill(int(pid), 0)
-        return True
-    except (OSError, ValueError, TypeError):
-        return False
 
 
 def codex_sessions(home=None):
@@ -227,7 +220,11 @@ class ClaudeAdapter:
             return {"state": "unknown" if sent else "rejected", "reason": str(exc)}
 
 
-ADAPTERS = {"codex": CodexAdapter, "claude-code": ClaudeAdapter}
+ADAPTERS = {
+    "codex": CodexAdapter,
+    "claude-code": ClaudeAdapter,
+    "antigravity": AntigravityAdapter,
+}
 
 
 def adapter(store, endpoint):

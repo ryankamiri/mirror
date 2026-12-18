@@ -1,5 +1,6 @@
 """Portable executable discovery and packaged resources."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -8,6 +9,14 @@ from pathlib import Path
 from mirror.relay.store import RelayError
 
 ASSETS = Path(__file__).resolve().parent / "assets"
+
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def command_path():

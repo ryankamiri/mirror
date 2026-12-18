@@ -10,6 +10,7 @@ import time
 from importlib.metadata import version
 from pathlib import Path
 
+from mirror.relay import antigravity
 from mirror.relay.adapters import ADAPTERS, adapter, codex_sessions
 from mirror.relay.core import Relay
 from mirror.relay.integration import hook, install, launch, start_service, stop_service
@@ -28,6 +29,8 @@ def parser():
     installer.add_argument("--harness", choices=["both", "codex", "claude-code"], default="both")
     sub.add_parser("config")
     sub.add_parser("hook")
+    agy = sub.add_parser("antigravity", help="Antigravity App sidecar and native hooks")
+    agy.add_argument("operation", choices=["config", "sidecar", "hook"])
     service = sub.add_parser("service")
     service.add_argument("operation", choices=["start", "stop", "uninstall"])
     serve = sub.add_parser("serve")
@@ -173,6 +176,10 @@ def execute(args, store):
             "channel_dependencies": (
                 store.root / "channel/node_modules/@modelcontextprotocol/sdk"
             ).is_dir(),
+            "antigravity": {
+                "sidecar_connected": antigravity.bridge(store) is not None,
+                "supported": True,
+            },
             "status": full_status(store),
         }
     if args.command == "install":
@@ -189,6 +196,12 @@ def execute(args, store):
         return launch(store, args.resume, args.model, args.extra)
     if args.command == "hook":
         return hook(store, json.load(sys.stdin))
+    if args.command == "antigravity":
+        if args.operation == "config":
+            return antigravity.configuration(store)
+        if args.operation == "hook":
+            return antigravity.hook(store, json.load(sys.stdin))
+        return antigravity.serve(store)
     if args.command == "endpoint":
         if args.operation == "attach":
             return relay.attach(
@@ -212,6 +225,7 @@ def execute(args, store):
                 for p in (store.root / "channels").glob("*.json")
                 if not p.name.startswith("receipt-")
             ]
+            result["antigravity"] = store.all("antigravity-session")
         return result
     if args.command == "discussion":
         if args.operation == "start":
@@ -306,6 +320,9 @@ def execute(args, store):
             job = next((j for j in store.jobs() if j["id"] == args.event), None)
             if not job or job["state"] not in ("rejected", "unknown", "waiting_turn_end"):
                 raise RelayError("Only blocked or uncertain deliveries can be explicitly released")
+            d = store.get("discussion", job["discussion"])
+            if relay.endpoint(d, job["recipient"])["adapter"] == "antigravity":
+                antigravity.release_delivery(store, job["id"])
             job.update(state="pending", source=None, cursor=None)
             store.job(job)
             store.event(job["discussion"], "human_released_delivery", event=job["id"])

@@ -11,6 +11,7 @@ from uuid import UUID
 from jsonschema import Draft202012Validator
 
 from mirror.relay.adapters import ADAPTERS, adapter, codex_sessions
+from mirror.relay.antigravity import command_prefix as antigravity_command_prefix
 from mirror.relay.paths import command_path
 from mirror.relay.settings import ActionDefinition, load_settings
 from mirror.relay.store import RelayError, uid
@@ -67,6 +68,17 @@ class Relay:
             connection = self.store.root / "channels" / f"{session}.json"
             if connection.exists():
                 endpoint["cwd"] = json.loads(connection.read_text()).get("cwd") or endpoint["cwd"]
+        elif harness == "antigravity":
+            try:
+                native = self.store.get("antigravity-session", session)
+            except RelayError:
+                native = {}
+            endpoint["cwd"] = str(Path(cwd or native.get("cwd") or endpoint["cwd"]).resolve())
+            endpoint["transcript"] = transcript or native.get("transcript")
+            if executable:
+                raise RelayError(
+                    "Configure adapters.antigravity.executable for the sidecar's agentapi"
+                )
         if executable:
             endpoint["executable"] = executable
         with self.store.transaction():
@@ -218,7 +230,7 @@ class Relay:
                 "discussion": d,
                 "message": job["text"],
                 "draft_dir": str(draft_dir),
-                "command_prefix": [command_path(), "--home", str(self.store.root)],
+                "command_prefix": self.command_prefix(self.endpoint(d, participant)),
             }
 
     def submit(
@@ -435,8 +447,13 @@ class Relay:
             self.store.event(d["id"], operation, reason=reason, epoch=d["epoch"], goal=d["goal"])
             return d
 
+    def command_prefix(self, endpoint):
+        if endpoint["adapter"] == "antigravity":
+            return antigravity_command_prefix(self.store, endpoint["session"])
+        return [command_path(), "--home", str(self.store.root)]
+
     def message(self, d, job):
-        cli = shlex.join([command_path(), "--home", str(self.store.root)])
+        cli = shlex.join(self.command_prefix(self.endpoint(d, job["recipient"])))
         goal = d["goal"]
         if len(goal) > 2500:
             goal = goal[:400] + f"\nRead the complete goal from receive or {d.get('goal_path')}."
@@ -483,7 +500,16 @@ class Relay:
                     continue
                 if job["state"] == "waiting_turn_end":
                     source = self.endpoint(d, job["source"])
-                    if not adapter(self.store, source).complete(source, job["cursor"]):
+                    try:
+                        completed = adapter(self.store, source).complete(source, job["cursor"])
+                    except RelayError as exc:
+                        d.update(state="paused", pause_reason=str(exc))
+                        self.store.put("discussion", d["id"], d)
+                        self.store.event(
+                            d["id"], "sender_turn_failed", event=job["id"], reason=str(exc)
+                        )
+                        continue
+                    if not completed:
                         continue
                     self.store.event(d["id"], "sender_turn_completed", event=job["id"])
                     job["state"] = "pending"

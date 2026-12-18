@@ -1,6 +1,6 @@
 ---
 name: mirror-agent-relay
-description: Participate in a Mirror relay discussion between existing agent sessions. Use for relay handoffs, pending human questions, and discussion completion when a discussion has been explicitly established.
+description: Participate in a Mirror relay discussion between existing Codex, Claude Code, or Antigravity App sessions. Use for handoffs, pending human questions, and completion when a discussion has been explicitly established.
 ---
 
 # Mirror Agent Relay
@@ -11,6 +11,9 @@ must be explicitly registered. Never invent successful command results.
 Use the exact executable and explicit `--home` prefix in the incoming notice, and
 the `command_prefix` returned by `receive`, for every command in that discussion.
 Do not rely on `MIRROR_CHAT_HOME` surviving a harness's environment filtering.
+For Antigravity App, preserve the `env MIRROR_CHAT_SESSION_ID=<uuid>` portion of
+the prefix too. Read the skill at `skill_path` from `mirror-chat antigravity config`
+when it has not been installed through the native skill configuration.
 The examples below omit this prefix for readability. Sandboxed tools need write
 access to that runtime directory. If access is denied, ask for that narrow access
 or explain the blocker; do not disable the sandbox or switch to a different runtime.
