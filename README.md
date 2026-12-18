@@ -223,11 +223,11 @@ For removal, exit relay-enabled Claude processes and run `mirror-chat service un
 git clone https://github.com/ryankamiri/mirror.git
 cd mirror
 uv sync --group dev --extra dialogue
-uv run pytest -q
+uv run --extra dialogue pytest -q
 uv run ruff check src/mirror/relay tests/relay scripts/smoke_relay.py
 npm --prefix src/mirror/relay/assets ci --ignore-scripts
 npm --prefix src/mirror/relay/assets run typecheck
-npm --prefix src/mirror/relay/assets test
+uv run npm --prefix src/mirror/relay/assets test
 uv build --wheel
 ```
 

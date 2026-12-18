@@ -17,7 +17,7 @@ test('bound channel emits one MCP notification per delivery and rejects invalid 
   fs.writeFileSync(path.join(root, 'launches', `${launch}.json`), JSON.stringify({launch, session}));
   const child = spawn(process.execPath, [path.resolve(import.meta.dirname, '../src/mirror/relay/assets/channel.ts')], {
     env: {...process.env, MIRROR_CHAT_HOME: root, MIRROR_CHAT_LAUNCH_ID: launch,
-      MIRROR_CHAT_BIN: process.env.MIRROR_CHAT_BIN || path.resolve(import.meta.dirname, '../.venv/bin/mirror-chat')}, stdio: ['pipe', 'pipe', 'pipe']
+      MIRROR_CHAT_BIN: process.env.MIRROR_CHAT_BIN || 'mirror-chat'}, stdio: ['pipe', 'pipe', 'pipe']
   });
   t.after(() => { child.kill('SIGTERM'); fs.rmSync(root, {recursive: true, force: true}); });
   const messages = [];
