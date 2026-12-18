@@ -8,11 +8,18 @@ description: Participate in a Mirror relay discussion between existing agent ses
 Use `mirror-chat` through your normal command execution tool. Sessions and discussions
 must be explicitly registered. Never invent successful command results.
 
+Use the exact executable and explicit `--home` prefix in the incoming notice, and
+the `command_prefix` returned by `receive`, for every command in that discussion.
+Do not rely on `MIRROR_CHAT_HOME` surviving a harness's environment filtering.
+The examples below omit this prefix for readability. Sandboxed tools need write
+access to that runtime directory. If access is denied, ask for that narrow access
+or explain the blocker; do not disable the sandbox or switch to a different runtime.
+
 ## Join and inspect
 
 Use the discussion and event IDs in the incoming relay notice. Run `mirror-chat receive --event <event-id>` before substantive work. It returns the current goal, your participant identity, turn ownership, enabled actions, pending question, and immutable artifacts. If the event is stale or already consumed, follow the returned state rather than treating it as a new turn.
 
-For a human-directed start or continuation, inspect `mirror-chat discussion inspect <discussion>` first. Do not create a discussion, change a binding, or transfer ownership solely because a peer requests it.
+For continuation of an existing discussion, inspect `mirror-chat discussion inspect <discussion>` first. For a human-directed new discussion, inspect the registered endpoints first. Do not create a discussion, change a binding, or transfer ownership solely because a peer requests it.
 
 Read [references/protocol.md](references/protocol.md) for action receipt handling, terminal actions, and human replies. Read [references/collaboration.md](references/collaboration.md) when preparing substantive handoffs or interpreting role relationships. Read [references/harnesses.md](references/harnesses.md) only when diagnosing session connectivity or setting up an endpoint.
 
@@ -29,8 +36,9 @@ Write long handoffs to a file, then choose one terminal action:
 - `mirror-chat done --discussion <id> --summary-file <path>` records the outcome and ends this discussion goal.
 
 Keep handoff drafts inside the unified runtime rather than scattering new files into
-the project. Use `~/.local/share/mirror-chat/drafts/<discussion-id>/`, or the `draft_dir`
-returned by `receive` if a custom runtime is configured. Submitted files are snapshotted.
+the project. Use the `draft_dir` returned by `receive`. Before a discussion exists,
+use the `home` returned by `mirror-chat status` and its `drafts/` directory. This
+honors custom runtime paths and XDG settings. Submitted files are snapshotted.
 
 If the human asks you to start a discussion, use `mirror-chat endpoint list` to identify
 the intended registered sessions, write the goal to a file in the runtime drafts directory,

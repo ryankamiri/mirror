@@ -7,21 +7,26 @@ import os
 import signal
 import sys
 import time
+from importlib.metadata import version
 from pathlib import Path
 
-from mirror.relay.adapters import ADAPTERS, CODEX, adapter, codex_sessions
+from mirror.relay.adapters import ADAPTERS, adapter, codex_sessions
 from mirror.relay.core import Relay
 from mirror.relay.integration import hook, install, launch, start_service, stop_service
+from mirror.relay.paths import codex_executable, executable, node_executable
 from mirror.relay.store import RelayError, Store, uid
 
 
 def parser():
     p = argparse.ArgumentParser(prog="mirror-chat")
+    p.add_argument("--version", action="version", version=f"%(prog)s {version('mirror-relay')}")
     p.add_argument("--home", help="Single private runtime directory; or MIRROR_CHAT_HOME")
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("status")
     sub.add_parser("doctor")
-    sub.add_parser("install")
+    installer = sub.add_parser("install")
+    installer.add_argument("--harness", choices=["both", "codex", "claude-code"], default="both")
+    sub.add_parser("config")
     sub.add_parser("hook")
     service = sub.add_parser("service")
     service.add_argument("operation", choices=["start", "stop", "uninstall"])
@@ -37,7 +42,6 @@ def parser():
     attach.add_argument("--cwd")
     attach.add_argument("--transcript")
     attach.add_argument("--executable")
-    attach.add_argument("--remote")
     endpoint.add_parser("inspect").add_argument("name")
     discussion = sub.add_parser("discussion").add_subparsers(dest="operation", required=True)
     start = discussion.add_parser("start")
@@ -55,7 +59,7 @@ def parser():
         command.add_argument("--goal-file", type=Path)
         command.add_argument("--output", type=Path)
         command.add_argument("--format", choices=["json", "markdown"], default="json")
-    for name in ("handoff", "ask-human", "ask-ryan", "done"):
+    for name in ("handoff", "ask-human", "done"):
         command = sub.add_parser(name)
         command.add_argument("--discussion", required=True)
         command.add_argument("--file", "--summary-file", dest="file", type=Path)
@@ -140,22 +144,41 @@ def execute(args, store):
     if args.command == "status":
         return full_status(store)
     if args.command == "doctor":
-        import shutil
-        import subprocess
-
-        codex = subprocess.run([CODEX, "queue", "--help"], capture_output=True, text=True)
+        configured = relay.settings.adapters.get("codex")
+        try:
+            codex = codex_executable(configured.executable if configured else None)
+            codex_error = None
+        except RelayError as exc:
+            codex, codex_error = None, str(exc)
+        claude_settings = relay.settings.adapters.get("claude-code")
+        try:
+            claude = executable("claude", claude_settings.executable if claude_settings else None)
+            claude_error = None
+        except RelayError as exc:
+            claude, claude_error = None, str(exc)
+        try:
+            node = node_executable(relay.settings.installation.node)
+            node_error = None
+        except RelayError as exc:
+            node, node_error = None, str(exc)
         return {
             "home": str(store.root),
-            "codex_queue": codex.returncode == 0,
-            "claude": shutil.which("claude"),
-            "node": shutil.which("node"),
+            "codex_queue": codex is not None,
+            "codex": codex,
+            "codex_error": codex_error,
+            "claude": claude,
+            "claude_error": claude_error,
+            "node": node,
+            "node_error": node_error,
             "channel_dependencies": (
-                Path(__file__).resolve().parents[3] / "relay/node_modules/@modelcontextprotocol/sdk"
+                store.root / "channel/node_modules/@modelcontextprotocol/sdk"
             ).is_dir(),
             "status": full_status(store),
         }
     if args.command == "install":
-        return install(store)
+        return install(store, args.harness)
+    if args.command == "config":
+        return {"path": str(store.root / "config.yaml"), "effective": relay.settings.model_dump()}
     if args.command == "service":
         return (
             start_service(store)
@@ -175,7 +198,6 @@ def execute(args, store):
                 args.cwd,
                 args.transcript,
                 args.executable,
-                args.remote,
             )
         if args.operation == "inspect":
             ep = store.get("endpoint", args.name)
@@ -183,7 +205,8 @@ def execute(args, store):
             return ep | {"native": native.inspect(ep), "capabilities": native.describe()}
         result = {"registered": store.all("endpoint")}
         if args.discover:
-            result["codex"] = codex_sessions()
+            configured = relay.settings.adapters.get("codex")
+            result["codex"] = codex_sessions(configured.home if configured else None)
             result["claude-code"] = [
                 json.loads(p.read_text())
                 for p in (store.root / "channels").glob("*.json")
@@ -239,15 +262,9 @@ def execute(args, store):
             args.first,
             args.goal_file.read_text() if args.goal_file else None,
         )
-    if args.command in ("handoff", "ask-human", "ask-ryan", "done"):
-        kind = {
-            "handoff": "handoff",
-            "ask-human": "ask-human",
-            "ask-ryan": "ask-human",
-            "done": "done",
-        }[args.command]
+    if args.command in ("handoff", "ask-human", "done"):
         return relay.submit(
-            args.discussion, f"core.{kind}.v1", args.text, args.file, args.idempotency_key
+            args.discussion, f"core.{args.command}.v1", args.text, args.file, args.idempotency_key
         )
     if args.command == "receive":
         return relay.receive(args.event)

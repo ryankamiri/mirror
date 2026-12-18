@@ -1,8 +1,4 @@
-"""Run a small, explicitly named live smoke using registered disposable sessions.
-
-This uses the agents' existing harness authentication and can consume model quota.
-Only endpoints named smoke-* are accepted. It does not create or restart chats.
-"""
+"""Run a quota-consuming smoke using explicitly registered disposable sessions."""
 
 import argparse
 import json
@@ -16,8 +12,8 @@ from mirror.relay.store import RelayError, Store, uid
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--author", default="smoke-sol")
-    parser.add_argument("--reviewer", default="smoke-sonnet")
+    parser.add_argument("--author", default="smoke-codex")
+    parser.add_argument("--reviewer", default="smoke-claude")
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument("--home")
     args = parser.parse_args()
@@ -26,7 +22,7 @@ def main():
     store = Store(args.home)
     relay = Relay(store)
     marker = "SMOKE-" + uid()[:8]
-    name = "Sonnet and Sol relay smoke " + datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    name = "Native-session relay smoke " + datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     goal = f"""Codex-authored synthetic smoke, authorized by the human running this driver.
 Do no project work. Only use the relay and its runtime artifacts. Keep text short.
 Use these existing sessions throughout. Marker: {marker}.
@@ -42,9 +38,9 @@ Read the installed skill. Each terminal action must be the last command of the t
         for role, name in (("author", args.author), ("reviewer", args.reviewer))
     }
     if endpoints["author"]["adapter"] != "codex":
-        parser.error("The author must be the disposable Sol Codex session")
+        parser.error("The author must be a disposable Codex session")
     if endpoints["reviewer"]["adapter"] != "claude-code":
-        parser.error("The reviewer must be the disposable Sonnet Claude session")
+        parser.error("The reviewer must be a disposable Claude Code session")
     for ep in endpoints.values():
         if not adapter(store, ep).inspect(ep)["available"]:
             parser.error(f"Endpoint is unavailable: {ep['name']}")

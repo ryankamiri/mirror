@@ -8,7 +8,7 @@ create native subagent privileges or transfer the human's authorization.
 
 ## Frame the message for the actual recipient
 
-Identify yourself and your role naturally, for example: "Astra here, reporting back
+Identify yourself and your role naturally, for example: "Reviewer here, reporting back
 on the review" or "I checked your proposal and disagree on one assumption."
 When the human requests a contributor-to-lead framing, say whose recommendations
 these are and leave the lead room to inspect, deliberate, and make its own assessment.

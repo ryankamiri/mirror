@@ -7,9 +7,9 @@ import sqlite3
 import subprocess
 from pathlib import Path
 
+from mirror.relay.paths import codex_executable
+from mirror.relay.settings import load_settings
 from mirror.relay.store import RelayError
-
-CODEX = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"
 
 
 def alive(pid):
@@ -22,7 +22,9 @@ def alive(pid):
 
 def codex_sessions(home=None):
     home = Path(home or os.environ.get("CODEX_HOME", "~/.codex")).expanduser()
-    databases = sorted(home.glob("state_*.sqlite"), reverse=True)
+    databases = sorted(
+        home.glob("state_*.sqlite"), key=lambda p: int(p.stem.removeprefix("state_")), reverse=True
+    )
     if not databases:
         return []
     with sqlite3.connect(f"file:{databases[0]}?mode=ro", uri=True) as db:
@@ -48,7 +50,8 @@ def native_events(path, offset=0):
                 item = json.loads(line)
             except (ValueError, UnicodeDecodeError):
                 continue
-            yield item
+            if isinstance(item, dict):
+                yield item
 
 
 class CodexAdapter:
@@ -106,8 +109,16 @@ class CodexAdapter:
     def deliver(self, endpoint, message, delivery_id):
         if len(message.encode("utf-16-le")) // 2 > 16000:
             return {"state": "rejected", "reason": "Message exceeds Codex's UTF-16 limit"}
+        settings = load_settings(self.store.root)
+        configured = settings.adapters.get("codex")
+        try:
+            binary = codex_executable(
+                endpoint.get("executable") or (configured.executable if configured else None)
+            )
+        except RelayError as exc:
+            return {"state": "rejected", "reason": str(exc)}
         cmd = [
-            endpoint.get("executable", CODEX),
+            binary,
             "queue",
             "--thread",
             endpoint["session"],
@@ -115,9 +126,12 @@ class CodexAdapter:
             message,
         ]
         if endpoint.get("remote"):
-            cmd += ["--remote", endpoint["remote"]]
+            return {"state": "rejected", "reason": "Remote endpoints are not supported"}
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            env = dict(os.environ)
+            if configured and configured.home:
+                env["CODEX_HOME"] = str(Path(configured.home).expanduser().resolve())
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30, env=env)
         except subprocess.TimeoutExpired:
             return {"state": "unknown", "reason": "Codex queue timed out; do not resend blindly"}
         except OSError as exc:
@@ -175,12 +189,16 @@ class ClaudeAdapter:
             signal = self.store.get("signal", endpoint["session"])
         except RelayError:
             signal = {}
-        return {"generation": signal.get("generation", 0)}
+        return {"generation": signal.get("generation", 0), "launch": signal.get("launch")}
 
     def complete(self, endpoint, cursor):
         try:
             signal = self.store.get("signal", endpoint["session"])
-            return signal["generation"] > cursor["generation"] and signal["status"] == "idle"
+            return (
+                signal["generation"] > cursor["generation"]
+                and signal["status"] == "idle"
+                and signal.get("launch") == cursor.get("launch")
+            )
         except (RelayError, KeyError):
             return False
 
@@ -194,9 +212,16 @@ class ClaudeAdapter:
             with socket.socket(socket.AF_UNIX) as client:
                 client.settimeout(10)
                 client.connect(info["socket"])
-                client.sendall(request)
                 sent = True
-                reply = client.recv(65536)
+                client.sendall(request)
+                reply = b""
+                while b"\n" not in reply:
+                    chunk = client.recv(4096)
+                    if not chunk:
+                        break
+                    reply += chunk
+                    if len(reply) > 65536:
+                        raise ValueError("Channel receipt exceeds size limit")
             return json.loads(reply)
         except (OSError, ValueError) as exc:
             return {"state": "unknown" if sent else "rejected", "reason": str(exc)}

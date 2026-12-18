@@ -2,20 +2,20 @@
 
 import json
 import os
+import plistlib
 import shlex
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+import yaml
+
+from mirror.relay.paths import ASSETS, command_path, executable, node_executable
+from mirror.relay.settings import Settings, load_settings
 from mirror.relay.store import RelayError, uid
-
-REPO = Path(__file__).resolve().parents[3]
-
-
-def command_path():
-    return str(Path(sys.executable).parent / "mirror-chat")
 
 
 def write_json(path, data):
@@ -51,7 +51,8 @@ def hook(store, payload):
             with open(env_file, "a") as stream:
                 stream.write(f"\nexport MIRROR_CHAT_SESSION_ID={shlex.quote(session)}\n")
                 stream.write(f"export MIRROR_CHAT_HOME={shlex.quote(str(store.root))}\n")
-                stream.write('export PATH="' + str(Path(command_path()).parent) + ':$PATH"\n')
+                prefix = shlex.quote(str(Path(command_path()).parent))
+                stream.write(f'export PATH={prefix}:"$PATH"\n')
     with store.transaction():
         try:
             signal = store.get("signal", session)
@@ -81,56 +82,103 @@ def hook(store, payload):
     return {}
 
 
-def install(store):
-    source = REPO / "skills" / "mirror-agent-relay"
+def prepare_channel(store, settings):
+    node = node_executable(settings.installation.node)
+    npm = executable("npm", settings.installation.npm)
+    destination = store.root / "channel"
+    destination.mkdir(exist_ok=True, mode=0o700)
+    lock = ASSETS / "package-lock.json"
+    installed_lock = destination / "package-lock.json"
+    needs_dependencies = (
+        not installed_lock.exists()
+        or installed_lock.read_bytes() != lock.read_bytes()
+        or not (destination / "node_modules/@modelcontextprotocol/sdk").is_dir()
+    )
+    if needs_dependencies:
+        with TemporaryDirectory(prefix="channel-setup-", dir=store.root) as staging:
+            staging = Path(staging)
+            for name in ("package.json", "package-lock.json", "channel.ts"):
+                shutil.copy2(ASSETS / name, staging / name)
+            env = dict(os.environ)
+            env["PATH"] = str(Path(node).parent) + os.pathsep + env.get("PATH", "")
+            result = subprocess.run(
+                [npm, "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"],
+                cwd=staging,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            if result.returncode:
+                raise RelayError("Channel dependency installation failed: " + result.stderr[-1500:])
+            old_modules = destination / "node_modules"
+            if old_modules.exists():
+                shutil.rmtree(old_modules)
+            shutil.move(str(staging / "node_modules"), old_modules)
+            for name in ("package.json", "package-lock.json"):
+                shutil.copy2(staging / name, destination / name)
+    shutil.copy2(ASSETS / "channel.ts", destination / "channel.ts")
+
+    return node, destination / "channel.ts"
+
+
+def install(store, harness="both"):
+    source = ASSETS / "skill"
     if not source.is_dir():
         raise RelayError(f"Cannot find canonical skill: {source}")
-    installed = []
-    for target in (
-        Path.home() / ".codex/skills/mirror-agent-relay",
-        Path.home() / ".claude/skills/mirror-agent-relay",
-    ):
-        marker = target / ".mirror-managed"
-        if target.exists() and not marker.exists():
+    settings = load_settings(store.root)
+    targets = []
+    if harness in ("both", "codex"):
+        home = Path(os.environ.get("CODEX_HOME", "~/.codex")).expanduser()
+        targets.append(
+            Path(settings.installation.codex_skills_dir or home / "skills").expanduser()
+            / "mirror-agent-relay"
+        )
+    if harness in ("both", "claude-code"):
+        home = Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser()
+        targets.append(
+            Path(settings.installation.claude_skills_dir or home / "skills").expanduser()
+            / "mirror-agent-relay"
+        )
+    for target in targets:
+        if target.exists() and not (target / ".mirror-managed").exists():
             raise RelayError(f"Refusing to overwrite an unmanaged skill: {target}")
+    channel = prepare_channel(store, settings) if harness in ("both", "claude-code") else None
+    installed = []
+    for target in targets:
+        marker = target / ".mirror-managed"
         if target.exists():
-            shutil.copytree(target, store.root / "backups" / (target.parent.parent.name + uid()))
-        shutil.copytree(source, target, dirs_exist_ok=True)
+            shutil.move(str(target), store.root / "backups" / (target.parent.parent.name + uid()))
+        shutil.copytree(source, target)
         marker.write_text("Managed by mirror-chat install\n")
         installed.append(str(target))
-    executable = command_path()
+    binary = command_path()
     config_path = store.root / "config.yaml"
     if not config_path.exists():
-        config_path.write_text(
-            "schema_version: 1\ndefaults:\n  max_handoffs: null\n  max_elapsed_seconds: null\n"
-            "  enabled_actions:\n    - core.handoff.v1\n"
-            "    - core.ask-human.v1\n    - core.done.v1\nactions: {}\n"
-        )
+        config_path.write_text(yaml.safe_dump(Settings().model_dump(), sort_keys=False))
         config_path.chmod(0o600)
-    hook_command = shlex.join([executable, "--home", str(store.root), "hook"])
+    hook_command = shlex.join([binary, "--home", str(store.root), "hook"])
     settings = {
         "hooks": {
             name: [{"hooks": [{"type": "command", "command": hook_command, "timeout": 10}]}]
             for name in ("SessionStart", "UserPromptSubmit", "Stop", "SessionEnd")
         }
     }
-    write_json(store.root / "claude-settings.json", settings)
-    node = shutil.which("node")
-    if not node:
-        raise RelayError("Node is required for the Claude Channel")
-    channel = REPO / "relay" / "channel.mjs"
-    write_json(
-        store.root / "claude-mcp.json",
-        {
-            "mcpServers": {
-                "mirror": {
-                    "command": node,
-                    "args": [str(channel)],
-                    "env": {"MIRROR_CHAT_HOME": str(store.root), "MIRROR_CHAT_BIN": executable},
+    if channel:
+        write_json(store.root / "claude-settings.json", settings)
+        node, channel_path = channel
+        write_json(
+            store.root / "claude-mcp.json",
+            {
+                "mcpServers": {
+                    "mirror": {
+                        "command": node,
+                        "args": [str(channel_path)],
+                        "env": {"MIRROR_CHAT_HOME": str(store.root), "MIRROR_CHAT_BIN": binary},
+                    }
                 }
-            }
-        },
-    )
+            },
+        )
     return {
         "skills": installed,
         "state": str(store.root),
@@ -142,8 +190,10 @@ def launch(store, resume=None, model=None, extra=None):
     if not (store.root / "claude-mcp.json").exists():
         raise RelayError("Run mirror-chat install first")
     env = dict(os.environ, MIRROR_CHAT_HOME=str(store.root), MIRROR_CHAT_LAUNCH_ID=uid())
+    settings = load_settings(store.root)
+    configured = settings.adapters.get("claude-code")
     cmd = [
-        shutil.which("claude") or "claude",
+        executable("claude", configured.executable if configured else None),
         "--settings",
         str(store.root / "claude-settings.json"),
         "--mcp-config",
@@ -163,8 +213,6 @@ def start_service(store):
     """A user LaunchAgent on macOS, explicit foreground serve on other systems."""
     if sys.platform != "darwin":
         raise RelayError("Use mirror-chat serve under your service manager on this platform")
-    import plistlib
-
     path = Path.home() / "Library/LaunchAgents/org.mirror.chat.plist"
     path.parent.mkdir(parents=True, exist_ok=True)
     config = {

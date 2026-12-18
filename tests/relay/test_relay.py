@@ -312,3 +312,20 @@ def test_elapsed_limit_pauses_and_explicit_resume_resets_window(setup):
     relay.control("collaboration", "resume")
     relay.tick()
     assert store.discussion("collaboration")["state"] == "active"
+
+
+def test_notice_supplies_runtime_when_harness_filters_environment(setup):
+    store, _, _, _ = setup
+    message = FakeAdapter.deliveries[0][1]
+    assert "--home " + str(store.root) in message
+    assert "Do not rely on environment variables" in message
+
+
+def test_action_policy_is_snapshotted_for_an_open_discussion(setup):
+    store, relay, a, _ = setup
+    d = store.discussion("collaboration")
+    d["action_definitions"]["core.done.v1"]["input_schema"]["properties"]["text"]["minLength"] = 10
+    store.put("discussion", d["id"], d)
+    with pytest.raises(RelayError, match="schema validation"):
+        relay.submit("collaboration", "core.done.v1", "Short", session=a)
+    relay.submit("collaboration", "core.done.v1", "A complete conclusion", session=a)

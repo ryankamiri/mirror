@@ -14,7 +14,8 @@ def uid():
 
 
 def state_path():
-    return Path(os.environ.get("MIRROR_CHAT_HOME", "~/.local/share/mirror-chat")).expanduser()
+    base = Path(os.environ.get("XDG_DATA_HOME", "~/.local/share")).expanduser()
+    return Path(os.environ.get("MIRROR_CHAT_HOME", str(base / "mirror-chat"))).expanduser()
 
 
 class RelayError(Exception):
@@ -23,7 +24,7 @@ class RelayError(Exception):
 
 class Store:
     def __init__(self, root=None):
-        self.root = Path(root or state_path()).resolve()
+        self.root = Path(root or state_path()).expanduser().resolve()
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.root.chmod(0o700)
         for name in ("artifacts", "channels", "launches", "logs", "trash", "backups", "drafts"):
